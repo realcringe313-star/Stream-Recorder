@@ -111,6 +111,13 @@ url="\${!#}"
 id=\$(echo "\$url" | grep -oE '[A-Za-z0-9_-]{11}' | tail -1)
 out="\${out//%(id)s/\$id}"
 mkdir -p "\$(dirname "\$out")"
+if [[ "\${MOCK_PRIVATE_VIDEO:-0}" == "1" ]]; then
+    counter="$FIX/ytdlp_calls"
+    n=\$(cat "\$counter" 2>/dev/null || echo 0)
+    echo "\$((n + 1))" > "\$counter"
+    echo "ERROR: [youtube] \$id: Private video. Sign in if you've been granted access to this video" >&2
+    exit 1
+fi
 if [[ "\${MOCK_CHAT_EMPTY:-0}" == "1" ]]; then
     echo '[]' > "\${out}.live_chat.json"
     exit 0
@@ -182,6 +189,15 @@ echo "$OUT" | sed 's/^/     /'
 [[ ! -e "$FIX/chat/$VID3.json" ]] && ok "data/chat untouched when --output is given" || bad "--output leaked into data/chat"
 [[ "$(jq -r '.messages | length' "$FIX/rec/chat.json" 2>/dev/null || echo 0)" == "3" ]] \
     && ok "retried capture still yields a valid replay" || bad "retried capture is not a valid replay"
+
+echo "── archive-chat.sh: Private video exits 4 immediately without --wait sleep ──"
+VID4="PRIVVID0004"
+rm -f "$FIX/ytdlp_calls"
+OUT=$(PATH="$FIX/bin:$PATH" CHAT_DIR="$FIX/chat" MOCK_PRIVATE_VIDEO=1 CHAT_RETRY_SLEEP=60 \
+      bash "$ARCHIVE" "https://www.youtube.com/watch?v=$VID4" --wait 120 2>&1); RC=$?
+CALLS=$(cat "$FIX/ytdlp_calls" 2>/dev/null || echo 0)
+[[ $RC -eq 4 ]] && ok "private video → exit 4" || bad "private video exit $RC, expected 4"
+[[ "$CALLS" == "1" ]] && ok "private video skipped --wait retries (1 attempt)" || bad "private video retried $CALLS times"
 
 echo
 if (( FAILURES > 0 )); then

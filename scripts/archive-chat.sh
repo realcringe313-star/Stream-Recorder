@@ -28,7 +28,7 @@
 #     --force         re-capture even if a replay already exists
 # Env:   CHAT_DIR (default <repo>/data/chat) · CHAT_FORCE=1 · CHAT_REPLAY_TIMEOUT
 #        CHAT_RETRY_SLEEP (default 60s between --wait retries; tests set 0)
-# Exit:  0 archived (or already archived) · 2 nothing available · 3 tooling
+# Exit:  0 archived (or already archived) · 2 nothing available · 3 tooling · 4 private/unavailable
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail
 
@@ -148,8 +148,17 @@ capture_once() {
     echo "$best"
 }
 
+is_permanently_unavailable() {
+    grep -qiE 'Private video|Video unavailable|This video (has been removed|is unavailable|is private)|members-only' \
+        "$TMP_DIR/ytdlp.log" "$TMP_DIR/cdl.log" 2>/dev/null
+}
+
 echo " capturing live chat for $video_id (while still public)…"
 best=$(capture_once)
+if (( best == 0 )) && is_permanently_unavailable; then
+    echo "⚠  video $video_id is private or unavailable on YouTube — skipping retries"
+    exit 4
+fi
 retry_sleep="${CHAT_RETRY_SLEEP:-60}"
 (( retry_sleep < 0 )) && retry_sleep=0
 # Progress must be guaranteed: a 0s sleep (tests) would otherwise loop forever
@@ -165,6 +174,10 @@ while (( best == 0 && attempts < max_attempts )); do
     [[ "$retry_sleep" -gt 0 ]] && sleep "$retry_sleep"
     (( waited += step ))
     best=$(capture_once)
+    if (( best == 0 )) && is_permanently_unavailable; then
+        echo "⚠  video $video_id turned private/unavailable — stopping retries"
+        exit 4
+    fi
 done
 
 if (( best == 0 )) || [[ ! -s "$TMP_DIR/best.json" ]]; then

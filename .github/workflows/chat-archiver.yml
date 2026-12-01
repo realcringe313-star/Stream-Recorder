@@ -90,29 +90,34 @@ jobs:
             exit 1
           fi
 
-          total=0; existing=0; archived=0; missing=0
+          total=0; existing=0; archived=0; private=0; missing=0; tooling_err=0
           # newest recordings first: they are the most likely still-public
-          while read -r vid url; do
+          while read -r vid url chat_url; do
             [[ -z "$vid" && -z "$url" ]] && continue
             total=$((total + 1))
 
             # A file only counts when it holds messages: `[]` is a failed
             # capture, and the old `-s` check let it block every retry.
             # `demo: true` is the dashboard's sample replay — not a real capture
-            if jq -e '(.demo != true) and (((.messages // []) | length) > 0)' "data/chat/$vid.json" > /dev/null 2>&1; then
-              echo "already archived: $vid ($(jq -r '.messages | length' "data/chat/$vid.json"))"
+            if jq -e '(.demo != true) and (((.messages // []) | length) > 0)' "data/chat/$vid.json" > /dev/null 2>&1 || [[ -n "${chat_url:-}" ]]; then
+              echo "already archived: $vid"
               existing=$((existing + 1))
               continue
             fi
 
             echo "→ trying: $vid"
-            if ./scripts/archive-chat.sh "$url" --wait 120; then
-              archived=$((archived + 1))
-            else
-              missing=$((missing + 1))
-              echo "::warning title=Live chat not archived::$vid — no replay available yet ($url)"
-            fi
-          done < <(jq -r 'sort_by(.date) | reverse | .[] | "\(.video_id) \(.video_url)"' data/recordings.json \
+            rc=0
+            ./scripts/archive-chat.sh "$url" --wait 120 || rc=$?
+            case "$rc" in
+              0) archived=$((archived + 1)) ;;
+              4) private=$((private + 1))
+                 echo "private/unavailable on YouTube: $vid ($url)" ;;
+              3) tooling_err=$((tooling_err + 1))
+                 echo "::error title=Live chat tooling error::$vid ($url)" ;;
+              *) missing=$((missing + 1))
+                 echo "::warning title=Live chat not archived::$vid — no replay available yet ($url)" ;;
+            esac
+          done < <(jq -r 'sort_by(.date) | reverse | .[] | "\(.video_id) \(.video_url) \(.chat_url // "")"' data/recordings.json \
                    | head -n "${CHAT_MAX_ITEMS:-6}")
 
           {
@@ -123,20 +128,33 @@ jobs:
             echo "| Recordings checked | ${total} |"
             echo "| Already archived | ${existing} |"
             echo "| Newly archived | ${archived} |"
-            echo "| No replay available | ${missing} |"
+            echo "| Private / unavailable | ${private} |"
+            echo "| No replay available (public) | ${missing} |"
+            echo "| Tooling errors | ${tooling_err} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "checked=${total} archived=${archived} existing=${existing} missing=${missing}"
+          echo "checked=${total} archived=${archived} existing=${existing} private=${private} missing=${missing} tooling_err=${tooling_err}"
           echo "total=${total}" >> "$GITHUB_OUTPUT"
           echo "archived=${archived}" >> "$GITHUB_OUTPUT"
           echo "existing=${existing}" >> "$GITHUB_OUTPUT"
+          echo "private=${private}" >> "$GITHUB_OUTPUT"
           echo "missing=${missing}" >> "$GITHUB_OUTPUT"
 
-          # Sentinel: an archive with zero chat replays is broken tooling, not
-          # "nothing to do". (Green-while-broken is this repo's worst bug class.)
-          if (( total > 0 && archived == 0 && existing == 0 )); then
-            echo "::error::chat capture is broken: ${total} recording(s) scanned, 0 replays archived — check archive-chat.sh / cookies / yt-dlp bot walls"
+          if (( tooling_err > 0 )); then
+            echo "::error::chat capture tooling failed on ${tooling_err} recording(s)"
             exit 1
+          fi
+
+          # Sentinel: fail only if non-private recordings could not be captured
+          # (bot-wall / broken cookies / yt-dlp failure), not when every recent
+          # stream has already been made private on YouTube.
+          if (( total > 0 && archived == 0 && existing == 0 && missing > 0 )); then
+            echo "::error::chat capture is broken: ${missing} non-private recording(s) scanned, 0 replays archived — check archive-chat.sh / cookies / yt-dlp bot walls"
+            exit 1
+          fi
+
+          if (( total > 0 && archived == 0 && existing == 0 && missing == 0 )); then
+            echo "All ${private} checked recording(s) are already private/unavailable on YouTube — exiting cleanly."
           fi
 
       - name: Publish compact chats to Catbox
