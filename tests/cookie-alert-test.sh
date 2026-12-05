@@ -52,7 +52,7 @@ case "\$url" in
     emit 404 '{"message":"Not Found"}';;
   *discord*|*webhook*)
     body="\$data"; [[ "\$body" == @* ]] && body=\$(cat "\${body#@}")
-    printf '%s\n' "\$(jq -r '.embeds[0].title // "no-title"' <<< "\$body" 2>/dev/null || echo raw)" >> "$WEBHOOKS"; emit 204 '';;
+    printf '%s|%s\n' "\$url" "\$(jq -r '.embeds[0].title // "no-title"' <<< "\$body" 2>/dev/null || echo raw)" >> "$WEBHOOKS"; emit 204 '';;
   *youtube.com*) emit 200 '<html>inconclusive from datacenter</html>';;
   *) emit 200 '';;
 esac
@@ -63,7 +63,7 @@ run_check() {  # $@ = extra env
   : > "$WEBHOOKS"
   (cd "$WORKDIR" && env PATH="$STUBBIN:$PATH" COOKIES_FILE="$WORKDIR/cookies.txt" \
      GITHUB_REPOSITORY=fixture/repo GH_PAT=x GITHUB_ENV="$WORKDIR/gh-env" GITHUB_OUTPUT="$WORKDIR/gh-out" \
-     DISCORD_WEBHOOK_URL="https://discord.example/webhooks/main" DISCORD_WEBHOOK_ALERTS="https://discord.example/webhooks/alerts" \
+     DISCORD_WEBHOOK_URL="https://discord.example/webhooks/main" DISCORD_WEBHOOK_ALERTS="https://discord.example/webhooks/alerts" DISCORD_WEBHOOK_REPORTS="https://discord.example/webhooks/reports" \
      "$@" bash "$ROOT/scripts/check-cookies.sh" 2>&1)
 }
 alerts() { cat "$WEBHOOKS" 2>/dev/null; }
@@ -71,7 +71,8 @@ alerts() { cat "$WEBHOOKS" 2>/dev/null; }
 echo "── 1: cookie expiring in 3 days → ONE Discord expiry alert ──"
 rm -f "$STATE"/*; make_cookies $((3*86400))
 OUT=$(run_check)
-grep -q 'Cookie Expiry Warning' <(alerts) && ok "expiry alert sent" || bad "no expiry alert (webhooks: $(alerts | tr '\n' '|'))"
+grep -q '/webhooks/reports|Cookie Expiry Warning' <(alerts) && ok "expiry alert routed to reports (not alerts)" || bad "wrong channel: $(alerts | tr '\n' '|')"
+! grep -q '/webhooks/alerts' <(alerts) && ok "alerts/announcement channel untouched" || bad "leaked to alerts channel"
 [[ $(alerts | wc -l) -eq 1 ]] && ok "exactly one webhook" || bad "$(alerts | wc -l) webhooks sent"
 
 echo "── 2: same state 1 hour later → throttled, nothing sent ──"

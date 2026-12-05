@@ -11,7 +11,7 @@
 # ║    4. WEEKLY SUMMARY         → REPORTS channel                               ║
 # ║    5. LINKS REFRESHED        → REPORTS channel                               ║
 # ║    6. SYSTEM HEALTH          → REPORTS channel                               ║
-# ║    7. COOKIE WARNING         → ALERTS channel                                ║
+# ║    7. COOKIE WARNING         → REPORTS channel                               ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
 set -uo pipefail
@@ -1134,8 +1134,9 @@ notify_cookie_warning() {
             }]
         }')
 
-    # Cookie failures can cause missed live streams, so route them to alerts.
-    send_discord_webhook "$payload" "alerts"
+    # Route cookie warnings to the reports/updates channel (per config.env) so
+    # they don't clutter the live-stream alerts/announcement channel.
+    send_discord_webhook "$payload" "reports"
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
