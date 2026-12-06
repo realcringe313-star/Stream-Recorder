@@ -16,6 +16,11 @@ on:
         required: false
         type: boolean
         default: true
+      video_id:
+        description: "Optional single video_id to re-upload cleanly (deletes its old TG message if any)"
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: telegram-mirror
@@ -47,9 +52,10 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           FORCE_ALL: ${{ inputs.force_all || github.event.inputs.force_all || 'false' }}
           CLEAN_CHANNEL: ${{ inputs.clean_channel || github.event.inputs.clean_channel || 'false' }}
+          TARGET_VIDEO_ID: ${{ inputs.video_id || github.event.inputs.video_id || '' }}
         run: |
           python3 << 'PYSCRIPT'
-          import json, os, subprocess, sys
+          import json, os, re, subprocess, sys, time, urllib.parse, urllib.request
 
           # Patch Pyrogram 32-bit channel ID limit for modern Telegram 64-bit IDs
           import pyrogram.utils
@@ -60,6 +66,7 @@ jobs:
 
           force_all = os.environ.get("FORCE_ALL", "false").lower() == "true"
           clean_channel = os.environ.get("CLEAN_CHANNEL", "false").lower() == "true"
+          target_video_id = os.environ.get("TARGET_VIDEO_ID", "").strip()
 
           api_id = os.environ.get("TELEGRAM_API_ID", "")
           api_hash = os.environ.get("TELEGRAM_API_HASH", "")
@@ -80,6 +87,21 @@ jobs:
               in_memory=True
           )
 
+          def resolve_target_chat(client):
+              candidates = []
+              if raw_chat.startswith("-100"):
+                  candidates.append(int(raw_chat))
+              elif raw_chat.lstrip("-").isdigit():
+                  candidates.extend([int(f"-100{raw_chat}"), int(raw_chat), int(f"-{raw_chat}")])
+              for cid in candidates:
+                  try:
+                      chat_info = client.get_chat(cid)
+                      print(f"Connected to chat: {getattr(chat_info, 'title', cid)} (ID: {cid})")
+                      return cid
+                  except Exception as ce:
+                      print(f"Candidate {cid} failed: {ce}")
+              return None
+
           # Optional: Clean old messages from the channel
           if clean_channel:
               print("\n" + "=" * 60)
@@ -87,22 +109,7 @@ jobs:
               print("=" * 60)
               try:
                   with app:
-                      # Resolve chat id
-                      candidates = []
-                      if raw_chat.startswith("-100"): candidates.append(int(raw_chat))
-                      elif raw_chat.lstrip("-").isdigit():
-                          candidates.extend([int(f"-100{raw_chat}"), int(raw_chat), int(f"-{raw_chat}")])
-                      
-                      target_cid = None
-                      for cid in candidates:
-                          try:
-                              chat_info = app.get_chat(cid)
-                              print(f"Connected to chat: {getattr(chat_info, 'title', cid)} (ID: {cid})")
-                              target_cid = cid
-                              break
-                          except Exception as ce:
-                              print(f"Candidate {cid} failed: {ce}")
-
+                      target_cid = resolve_target_chat(app)
                       if target_cid:
                           total_deleted = 0
                           for start_id in range(1, 1000, 100):
@@ -120,8 +127,91 @@ jobs:
               except Exception as e:
                   print(f"⚠️ Message cleanup encountered an issue (continuing with upload): {e}")
 
+          def resolve_archive_mp4(rec):
+              """Resolve a real .mp4/.mkv/.webm URL; never fall back to a /download/ directory page."""
+              for key in ("archive_direct", "archive_node"):
+                  u = (rec.get(key) or "").strip()
+                  if u and not u.endswith("/") and re.search(r"\.(mp4|m4v|webm|mkv)(\?|$)", u, re.I):
+                      return u
+              archive_link = (rec.get("archive_link") or "").strip()
+              m = re.search(r"archive\.org/details/([^/?#]+)", archive_link)
+              if not m:
+                  return ""
+              archive_id = m.group(1)
+              meta_url = f"https://archive.org/metadata/{archive_id}"
+              for attempt in range(3):
+                  try:
+                      req = urllib.request.Request(meta_url, headers={"User-Agent": "Mozilla/5.0"})
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          meta = json.loads(resp.read().decode("utf-8", "replace"))
+                      cands = []
+                      for f in meta.get("files") or []:
+                          name = f.get("name") or ""
+                          if not re.search(r"\.(mp4|m4v|webm|mkv)$", name, re.I):
+                              continue
+                          if re.search(r"(_thumb|_ia_thumb)", name, re.I):
+                              continue
+                          score = (
+                              (120 if re.search(r"\.mp4$", name, re.I) else 0)
+                              + (60 if re.search(r"MPEG4|h\.264|h264", f.get("format") or "", re.I) else 0)
+                              + (30 if not re.search(r"compressed", name, re.I) else 0)
+                              + (float(f.get("size") or 0) / 1e9)
+                          )
+                          cands.append((score, name))
+                      if cands:
+                          cands.sort(reverse=True)
+                          best_name = cands[0][1]
+                          encoded = "/".join(urllib.parse.quote(p) for p in best_name.split("/"))
+                          resolved = f"https://archive.org/download/{archive_id}/{encoded}"
+                          rec["archive_direct"] = resolved
+                          return resolved
+                  except Exception as me:
+                      print(f"  ⚠️ Archive metadata attempt {attempt+1}/3 failed: {me}")
+                  time.sleep(5)
+              return ""
+
+          def is_valid_video_file(file_path, expected_bytes=0):
+              if not os.path.exists(file_path):
+                  return False, "file missing"
+              actual = os.path.getsize(file_path)
+              if actual < 100_000:
+                  return False, f"file too small ({actual} bytes)"
+              with open(file_path, "rb") as fp:
+                  head = fp.read(512)
+              low = head.lstrip().lower()
+              if low.startswith((b"<!doctype", b"<html", b"<?xml", b"<error")):
+                  return False, "downloaded HTML/XML error page instead of video"
+              # Expect MP4 ('ftyp' in first 64 bytes) or WebM/MKV EBML header.
+              if b"ftyp" not in head[:64] and not head.startswith(b"\x1a\x45\xdf\xa3"):
+                  return False, "missing MP4/MKV container header"
+              if expected_bytes and expected_bytes > 10_000_000 and actual < expected_bytes * 0.5:
+                  return False, f"truncated video ({actual} vs expected {expected_bytes})"
+              return True, "ok"
+
           # Determine what to upload
-          if force_all:
+          if target_video_id:
+              print(f"\n🎯 Targeted re-upload requested for {target_video_id}")
+              todo = []
+              for r in recs:
+                  if r.get("video_id") == target_video_id:
+                      old_link = (r.get("telegram_link") or "").strip()
+                      m_msg = re.search(r"t\.me/c/\d+/(\d+)", old_link)
+                      if m_msg and not clean_channel:
+                          old_msg_id = int(m_msg.group(1))
+                          try:
+                              with app:
+                                  tcid = resolve_target_chat(app)
+                                  if tcid:
+                                      app.delete_messages(tcid, old_msg_id)
+                                      print(f"  🧹 Deleted previous Telegram message {old_msg_id}")
+                          except Exception as de:
+                              print(f"  ⚠️ Could not delete old message {old_msg_id}: {de}")
+                      r["telegram_link"] = ""
+                      r["telegram_file_id"] = ""
+                      r["cf_stream"] = ""
+                      todo.append(r)
+                      break
+          elif force_all:
               print("\n🔥 FORCE_ALL requested: Clearing old telegram links and queuing all recordings chronologically (oldest first).")
               for r in recs:
                   r["telegram_link"] = ""
@@ -141,22 +231,30 @@ jobs:
           for i, rec in enumerate(todo):
               title = rec.get("title", "Recording")
               vid = rec.get("video_id", "")
-              url = rec.get("archive_direct") or rec.get("archive_node") or ""
-              if not url and rec.get("archive_link"):
-                  url = rec["archive_link"].replace("/details/", "/download/") + "/"
+              url = resolve_archive_mp4(rec)
 
               print(f"\n{'='*60}")
               print(f"[{i+1}/{len(todo)}] Uploading: {title} ({vid})")
-              print(f"Source: {url}")
+              print(f"Source: {url or '<unresolved>'}")
+
+              if not url:
+                  print("  ❌ Could not resolve Archive.org direct MP4 file URL")
+                  failures.append((vid, title, "archive MP4 unresolved"))
+                  continue
 
               safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in title[:60]) + ".mp4"
               path = f"/tmp/{safe}"
 
               print("  1. Downloading from Archive.org...")
-              dl = subprocess.run(["curl", "-L", "--retry", "3", "--max-time", "3600", "-o", path, url], capture_output=True)
-              if dl.returncode != 0 or not os.path.exists(path) or os.path.getsize(path) < 10000:
-                  print(f"  ❌ Download failed: returncode={dl.returncode}")
-                  failures.append((vid, title, "download failed"))
+              dl = subprocess.run(["curl", "-fSL", "--retry", "3", "--max-time", "3600", "-o", path, url], capture_output=True)
+              valid, reason = is_valid_video_file(path, int(rec.get("size_bytes") or 0))
+              if dl.returncode != 0 or not valid:
+                  print(f"  ❌ Download invalid (rc={dl.returncode}): {reason}")
+                  failures.append((vid, title, f"invalid download: {reason}"))
+                  try:
+                      os.remove(path)
+                  except Exception:
+                      pass
                   continue
 
               size = os.path.getsize(path)
@@ -184,10 +282,11 @@ jobs:
                   print(f"  Could not read output: {oe}")
 
               if tg_link:
-                  import urllib.parse
                   for r in recs:
                       if r.get("video_id") == vid:
                           r["telegram_link"] = tg_link
+                          if rec.get("archive_direct") and not r.get("archive_direct"):
+                              r["archive_direct"] = rec["archive_direct"]
                           if tg_file_id:
                               r["telegram_file_id"] = tg_file_id
                               r["cf_stream"] = f"https://tg-stream.isthatdxture.workers.dev/?file_id={urllib.parse.quote(tg_file_id, safe='')}"

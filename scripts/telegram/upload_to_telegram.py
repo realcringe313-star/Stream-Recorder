@@ -96,6 +96,16 @@ def main():
         sys.exit(0)
 
     fsize = os.path.getsize(path)
+    if fsize < 100_000:
+        log("❌", f"Refusing upload: file too small ({fmt(fsize)})")
+        sys.exit(1)
+    with open(path, "rb") as _fp:
+        _head = _fp.read(512)
+    if _head.lstrip().lower().startswith((b"<!doctype", b"<html", b"<?xml", b"<error")) or (
+        b"ftyp" not in _head[:64] and not _head.startswith(b"\x1a\x45\xdf\xa3")
+    ):
+        log("❌", "Refusing upload: file is HTML/non-video, not an MP4/MKV media file")
+        sys.exit(1)
     log("", f"Uploading: {title} ({fmt(fsize)})")
 
     from pyrogram import Client

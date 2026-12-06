@@ -204,6 +204,22 @@ update_recordings_json() {
         vikingfile_link=$(echo "${VIKINGFILE_LINKS}" | tr ';' '\n' | head -1 | cut -d'|' -f2)
     fi
 
+    local archive_direct="" archive_node=""
+    if [[ -n "$archive_link" && "$archive_link" =~ archive\.org/details/([^/?#]+) ]]; then
+        local arch_id="${BASH_REMATCH[1]}"
+        local meta mp4 enc
+        meta=$(curl -s -m 20 "https://archive.org/metadata/${arch_id}" 2>/dev/null || true)
+        mp4=$(echo "$meta" | jq -r '
+            (.files // [])
+            | map(select((.name|test("\\.(mp4|m4v|webm|mkv)$";"i")) and (.name|test("_thumb")|not)))
+            | sort_by(.size|tonumber? // 0) | reverse | .[0].name // empty' 2>/dev/null || true)
+        if [[ -n "$mp4" ]]; then
+            enc=$(printf '%s' "$mp4" | jq -sRr @uri | sed 's/%2F/\//g')
+            archive_direct="https://archive.org/download/${arch_id}/${enc}"
+            archive_node=$(curl -s -o /dev/null -w "%{redirect_url}" -r 0-1 -m 15 "$archive_direct" 2>/dev/null || true)
+        fi
+    fi
+
     local month
     month=$(TZ='Asia/Karachi' date '+%Y-%m')
     local entry
@@ -225,6 +241,8 @@ update_recordings_json() {
         --arg gofile_link "$gofile_link" \
         --arg pixeldrain_link "$pixeldrain_link" \
         --arg archive_link "$archive_link" \
+        --arg archive_direct "$archive_direct" \
+        --arg archive_node "$archive_node" \
         --arg mega_link "$mega_link" \
         --arg st0807_link "$st0807_link" \
         --arg vikingfile_link "$vikingfile_link" \
@@ -248,6 +266,8 @@ update_recordings_json() {
             gofile_link: $gofile_link,
             pixeldrain_link: $pixeldrain_link,
             archive_link: $archive_link,
+            archive_direct: (if $archive_direct != "" then $archive_direct else null end),
+            archive_node: (if $archive_node != "" then $archive_node else null end),
             mega_link: $mega_link,
             st0807_link: $st0807_link,
             vikingfile_link: $vikingfile_link,
