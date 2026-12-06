@@ -60,13 +60,10 @@ select_mega_account() {
                 password=$(echo "$account_line" | cut -d',' -f2 | tr -d '"' | tr -d ' ')
 
                 if [[ -n "$email" ]] && [[ -n "$password" ]]; then
-                    # Export for upload-clouds.sh (stateless rotation, nothing
-                    # to persist).
+                    # Export only in-process (never write CSV credentials into GITHUB_ENV,
+                    # which would expose unmasked passwords in later step headers).
                     export MEGA_EMAIL="$email"
                     export MEGA_PASSWORD="$password"
-
-                    echo "MEGA_EMAIL=${email}" >> "${GITHUB_ENV:-/dev/null}" 2>/dev/null || true
-                    echo "MEGA_PASSWORD=${password}" >> "${GITHUB_ENV:-/dev/null}" 2>/dev/null || true
 
                     echo "MEGA: Using account ${next_index}/${total_accounts}: ${email}"
                     return 0

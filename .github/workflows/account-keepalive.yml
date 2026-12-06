@@ -44,7 +44,8 @@ jobs:
           echo "═══════════════════════════════════════"
 
           sudo apt-get update -qq
-          sudo apt-get install -y -qq megatools python3 python3-pip jq 2>/dev/null
+          sudo apt-get install -y -qq python3 python3-pip jq 2>/dev/null
+          bash scripts/install-megatools.sh
 
           MEGA_OK=0
           MEGA_TOTAL=0

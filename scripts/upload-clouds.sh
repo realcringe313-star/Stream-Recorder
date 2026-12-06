@@ -297,13 +297,18 @@ upload_to_mega() {
     local upload_start
     upload_start=$(now_epoch)
 
-    # Install megatools if not available
-    if ! command -v megaput &>/dev/null; then
-        log_info "  MEGA.nz: Installing megatools..."
-        sudo apt-get install -y -qq megatools 2>/dev/null || {
-            log_error "  MEGA.nz: Failed to install megatools"
-            return 1
-        }
+    # Ensure modern megatools (>= 1.12) is installed so MEGA X-Hashcash (HTTP 402) works.
+    if ! command -v megaput &>/dev/null || megaput --version 2>/dev/null | grep -qE 'megatools 1\.(10|11\.0|11\.1)\b'; then
+        if [[ -f "$SCRIPT_DIR/install-megatools.sh" ]]; then
+            bash "$SCRIPT_DIR/install-megatools.sh" || true
+        fi
+        if ! command -v megaput &>/dev/null; then
+            log_info "  MEGA.nz: Installing megatools..."
+            sudo apt-get install -y -qq megatools 2>/dev/null || {
+                log_error "  MEGA.nz: Failed to install megatools"
+                return 1
+            }
+        fi
     fi
 
     # Create config file for authentication

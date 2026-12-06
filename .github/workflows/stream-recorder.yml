@@ -176,7 +176,7 @@ jobs:
           sudo apt-get update -qq || echo "::warning::apt update returned non-zero (continuing)"
 
           # Install core tools (nodejs is pre-installed on GitHub runners)
-          sudo apt-get install -y -qq ffmpeg jq bc curl python3 megatools
+          sudo apt-get install -y -qq ffmpeg jq bc curl python3
 
           # Install yt-dlp (nightly build for latest YouTube anti-bot patches)
           sudo curl -L https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp 2>/dev/null || \
@@ -206,6 +206,7 @@ jobs:
 
           # Make scripts executable
           chmod +x scripts/*.sh
+          bash scripts/install-megatools.sh
 
           # Verify installations
           echo "──────────────────────────────────────"

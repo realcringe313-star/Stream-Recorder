@@ -66,7 +66,7 @@ jobs:
           echo "Installing required tools..."
 
           sudo apt-get update -qq || echo "::warning::apt update returned non-zero (continuing)"
-          sudo apt-get install -y -qq ffmpeg jq bc curl python3 megatools
+          sudo apt-get install -y -qq ffmpeg jq bc curl python3
 
           # yt-dlp (nightly preferred, stable fallback)
           sudo curl -L https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp 2>/dev/null || \
@@ -86,6 +86,7 @@ jobs:
 
           sed -i 's/\r$//' scripts/*.sh scripts/*.env 2>/dev/null || true
           chmod +x scripts/*.sh
+          bash scripts/install-megatools.sh
 
           echo "INSTALL_EXIT=$?" >> "$GITHUB_OUTPUT"
 

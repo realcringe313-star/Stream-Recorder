@@ -85,9 +85,10 @@ jobs:
       - name: "Install tools"
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq curl jq aria2 megatools bc python3
+          sudo apt-get install -y -qq curl jq aria2 bc python3
           sed -i 's/\r$//' scripts/*.sh scripts/*.env 2>/dev/null || true
           chmod +x scripts/*.sh
+          bash scripts/install-megatools.sh
 
       - name: "Backfill archive playback nodes"
         # R3AL self-healing: any recording missing archive_direct/archive_node

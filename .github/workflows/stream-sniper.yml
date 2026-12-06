@@ -168,7 +168,8 @@ jobs:
         shell: bash {0}
         run: |
           set -u; set +o pipefail
-          sudo apt-get install -y -qq ffmpeg megatools >/dev/null 2>&1 || true
+          sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1 || true
+          bash scripts/install-megatools.sh >/dev/null 2>&1 || true
           sudo curl -L "https://github.com/Kethsar/ytarchive/releases/download/v0.5.0/ytarchive_linux_amd64.zip" -o /tmp/yta.zip 2>/dev/null && \
             sudo unzip -o /tmp/yta.zip -d /usr/local/bin/ >/dev/null 2>&1 && sudo chmod a+rx /usr/local/bin/ytarchive || true
           sudo rm -f /tmp/yta.zip || true
