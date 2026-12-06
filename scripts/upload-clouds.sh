@@ -321,6 +321,15 @@ Password = ${mega_pass}
 EOF
     chmod 600 "$mega_rc"
 
+    # Point static megatools at the system/bundled CA bundle so storage TLS succeeds.
+    if [[ -z "${MEGATOOLS_CA_BUNDLE:-}" ]]; then
+        if [[ -f /etc/ssl/certs/ca-certificates.crt ]]; then
+            export MEGATOOLS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+        elif [[ -f /opt/megatools/ca-certificates.crt ]]; then
+            export MEGATOOLS_CA_BUNDLE=/opt/megatools/ca-certificates.crt
+        fi
+    fi
+
     # Create remote directory for organization
     local remote_dir="/Root/StreamRecorder"
     megamkdir --config "$mega_rc" "$remote_dir" 2>/dev/null || true
@@ -337,7 +346,7 @@ EOF
         log_debug "  MEGA.nz: Upload attempt ${attempt}/${max_retries}"
 
         local mega_error="" upload_ok=false
-        if mega_error=$(megaput --config "$mega_rc" --path "$remote_dir/" "$file" 2>&1); then
+        if mega_error=$(megaput --no-progress --config "$mega_rc" --path "$remote_dir" "$file" 2>&1); then
             upload_ok=true
         elif echo "$mega_error" | grep -qi 'already exists'; then
             log_info "  MEGA.nz: File already present on remote, fetching existing export link..."
