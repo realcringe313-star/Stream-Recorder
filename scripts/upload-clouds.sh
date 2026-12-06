@@ -330,25 +330,23 @@ EOF
         fi
     fi
 
-    # Create remote directory for organization
+    # Create remote directory; confirm it is actually a folder (trailing slash) before using it.
     local remote_dir="/Root/StreamRecorder"
-    local mkdir_err=""
+    local mkdir_err="" upload_dir="/Root"
     mkdir_err=$(megamkdir --config "$mega_rc" "$remote_dir" 2>&1) || {
         if [[ -n "$mkdir_err" ]] && ! echo "$mkdir_err" | grep -qiE 'already exists|EEXIST'; then
-            log_debug "  MEGA.nz: megamkdir notice: ${mkdir_err}"
+            log_warn "  MEGA.nz: megamkdir warning (${mega_email}): ${mkdir_err}"
         fi
     }
+    if megals --config "$mega_rc" "${remote_dir}/" >/dev/null 2>&1; then
+        upload_dir="$remote_dir"
+    fi
 
-    # Upload the file
-    local raw_basename safe_filename remote_path target_path
+    # Upload the file into an existing directory (avoids megatools treating --path as a file)
+    local raw_basename safe_filename remote_path
     raw_basename=$(basename "$file")
     safe_filename=$(make_safe_filename "$raw_basename")
-    remote_path="${remote_dir}/${safe_filename}"
-    if megals --config "$mega_rc" "$remote_dir" >/dev/null 2>&1; then
-        target_path="${remote_dir}/${raw_basename}"
-    else
-        target_path="/Root/${raw_basename}"
-    fi
+    remote_path="${upload_dir}/${safe_filename}"
 
     local max_retries="${MEGA_MAX_RETRIES:-3}"
     local attempt=1
@@ -357,7 +355,7 @@ EOF
         log_debug "  MEGA.nz: Upload attempt ${attempt}/${max_retries}"
 
         local mega_error="" upload_ok=false
-        if mega_error=$(megaput --no-progress --config "$mega_rc" --path "$target_path" "$file" 2>&1); then
+        if mega_error=$(megaput --no-progress --config "$mega_rc" --path "$upload_dir" "$file" 2>&1); then
             upload_ok=true
         elif echo "$mega_error" | grep -qi 'already exists'; then
             log_info "  MEGA.nz: File already present on remote, fetching existing export link..."
@@ -365,24 +363,19 @@ EOF
         fi
 
         if [[ "$upload_ok" == true ]]; then
-            # Get public link (try megals -e and megaexport across exact + folder paths)
+            # Get public link (try megals -e and megaexport across file and folder paths)
             local export_output="" public_link="" cand_path=""
-            for cand_path in "$target_path" "$remote_path" "${remote_dir}/${raw_basename}" "/Root/${raw_basename}" "$remote_dir"; do
-                export_output=$(megals --config "$mega_rc" -e "$cand_path" 2>/dev/null) || true
-                public_link=$(echo "$export_output" | grep -oP 'https://mega\.nz/\S+' | head -1 || true)
+            for cand_path in "${upload_dir}/${raw_basename}" "$remote_path" "${upload_dir}/" "/Root/" "$remote_dir"; do
+                export_output=$(megals --config "$mega_rc" -e "$cand_path" 2>&1) || true
+                public_link=$(echo "$export_output" | grep -F "$raw_basename" | grep -oP 'https://mega\.nz/\S+' | head -1 || true)
+                [[ -z "$public_link" ]] && public_link=$(echo "$export_output" | grep -oP 'https://mega\.nz/\S+' | head -1 || true)
                 [[ -n "$public_link" ]] && break
                 if command -v megaexport >/dev/null 2>&1; then
-                    export_output=$(megaexport --config "$mega_rc" "$cand_path" 2>/dev/null) || true
+                    export_output=$(megaexport --config "$mega_rc" "$cand_path" 2>&1) || true
                     public_link=$(echo "$export_output" | grep -oP 'https://mega\.nz/\S+' | head -1 || true)
                     [[ -n "$public_link" ]] && break
                 fi
             done
-
-            if [[ -z "$public_link" ]]; then
-                log_debug "  MEGA.nz: Trying folder listing export..."
-                export_output=$(megals --config "$mega_rc" -e "${remote_dir}/" 2>/dev/null || megals --config "$mega_rc" -e /Root/ 2>/dev/null || true)
-                public_link=$(echo "$export_output" | grep -F "$raw_basename" | grep -oP 'https://mega\.nz/\S+' | head -1 || true)
-            fi
 
             local upload_elapsed=$(( $(now_epoch) - upload_start ))
             local fsize speed
@@ -397,11 +390,14 @@ EOF
                 return 0
             fi
 
-            log_warn "  MEGA.nz: File uploaded to ${target_path} (${mega_email}) but export link unavailable"
+            log_warn "  MEGA.nz: File uploaded to ${upload_dir} (${mega_email}) but export link unavailable: ${export_output:0:200}"
             rm -f "$mega_rc"
             return 1
         fi
 
+        if [[ -z "$mega_error" ]]; then
+            mega_error=$(megadf --config "$mega_rc" 2>&1 | tr '\n' ' ' | cut -c1-160 || echo "no output from megaput")
+        fi
         log_warn "  MEGA.nz: Upload attempt ${attempt} failed (${mega_email})"
         log_warn "  MEGA.nz: Error: ${mega_error}"
         if echo "$mega_error" | grep -qiE 'quota|overquota|too big|blocked|suspended|login failed|invalid password|eaccess|eoverquota'; then
