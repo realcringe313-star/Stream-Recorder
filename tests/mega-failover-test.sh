@@ -60,6 +60,7 @@ export MEGA_ROTATE_INDEX=0
 export MEGA_SECRET_EMAIL="secret-fallback@example.com"
 export MEGA_SECRET_PASSWORD="secret-pass"
 export MEGA_FAILOVER_RETRIES=1
+export MEGACMD_SKIP=true
 
 MEGA_LINKS=()
 if upload_to_mega_with_failover "$FIX/sample.mp4" "HD" >/dev/null 2>&1; then

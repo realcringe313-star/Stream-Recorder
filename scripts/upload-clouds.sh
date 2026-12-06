@@ -282,6 +282,73 @@ upload_to_pixeldrain() {
 #  Requires: MEGA_EMAIL, MEGA_PASSWORD
 # ═══════════════════════════════════════════════════════════════════════════════
 
+_upload_to_mega_cmd() {
+    local file="$1" part_name="$2" mega_email="$3" mega_pass="$4" upload_start="$5"
+    local raw_basename safe_name remote_folder="/StreamRecorder" remote_file=""
+    raw_basename=$(basename "$file")
+    safe_name=$(make_safe_filename "$raw_basename")
+    remote_file="${remote_folder}/${raw_basename}"
+
+    local max_retries="${MEGA_MAX_RETRIES:-3}"
+    local attempt=1
+    while (( attempt <= max_retries )); do
+        mega-logout >/dev/null 2>&1 || true
+        local login_out=""
+        if ! login_out=$(mega-login "$mega_email" "$mega_pass" 2>&1); then
+            log_warn "  MEGA.nz: MEGAcmd login failed (${mega_email}): ${login_out:0:180}"
+            mega-logout >/dev/null 2>&1 || true
+            if echo "$login_out" | grep -qiE 'blocked|suspended|invalid|wrong|einvalid|eargs'; then
+                return 1
+            fi
+            (( ++attempt ))
+            sleep 10
+            continue
+        fi
+
+        mega-mkdir -p "$remote_folder" >/dev/null 2>&1 || true
+        local put_out="" put_ok=false
+        if put_out=$(mega-put -c "$file" "${remote_folder}/" 2>&1); then
+            put_ok=true
+        elif echo "$put_out" | grep -qiE 'already exists|EEXIST'; then
+            log_info "  MEGA.nz: File already present on remote, fetching existing export link..."
+            put_ok=true
+        fi
+
+        if [[ "$put_ok" == true ]]; then
+            local exp_out="" public_link="" cand=""
+            for cand in "$remote_file" "${remote_folder}/${safe_name}" "/${raw_basename}"; do
+                exp_out=$(mega-export -a "$cand" 2>&1) || true
+                public_link=$(echo "$exp_out" | grep -oP 'https://mega\.nz/\S+' | head -1 || true)
+                [[ -n "$public_link" ]] && break
+            done
+            mega-logout >/dev/null 2>&1 || true
+
+            local upload_elapsed=$(( $(now_epoch) - upload_start ))
+            local fsize speed
+            fsize=$(get_file_size "$file")
+            (( upload_elapsed > 0 )) && speed=$(format_size $(( fsize / upload_elapsed ))) || speed="instant"
+
+            if [[ -n "$public_link" ]]; then
+                log_ok "  MEGA.nz: ✅ Upload complete, ${upload_elapsed}s (${speed}/s)"
+                log_info "  MEGA.nz: Link → ${public_link} (PERMANENT)"
+                MEGA_LINKS+=("${part_name}|${public_link}")
+                return 0
+            fi
+            log_warn "  MEGA.nz: Uploaded via MEGAcmd (${mega_email}) but export failed: ${exp_out:0:180}"
+            return 1
+        fi
+
+        mega-logout >/dev/null 2>&1 || true
+        log_warn "  MEGA.nz: MEGAcmd upload attempt ${attempt} failed (${mega_email}): ${put_out:0:180}"
+        if echo "$put_out" | grep -qiE 'quota|overquota|too big|blocked|suspended|storage'; then
+            return 1
+        fi
+        (( ++attempt ))
+        sleep 10
+    done
+    return 1
+}
+
 upload_to_mega() {
     local file="$1"
     local part_name="$2"
@@ -296,6 +363,14 @@ upload_to_mega() {
     log_info "  MEGA.nz: Uploading $(basename "$file") ($(format_size "$(get_file_size "$file")"))..."
     local upload_start
     upload_start=$(now_epoch)
+
+    # Prefer official MEGAcmd (handles MEGA anti-bot/Hashcash & large uploads cleanly).
+    if [[ "${MEGACMD_SKIP:-false}" != "true" ]] && command -v mega-put &>/dev/null; then
+        if _upload_to_mega_cmd "$file" "$part_name" "$mega_email" "$mega_pass" "$upload_start"; then
+            return 0
+        fi
+        return 1
+    fi
 
     # Ensure modern megatools (>= 1.12) is installed so MEGA X-Hashcash (HTTP 402) works.
     if ! command -v megaput &>/dev/null || megaput --version 2>/dev/null | grep -qE 'megatools 1\.(10|11\.0|11\.1)\b'; then

@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
-# Install upstream megatools (>= 1.12.x) on Ubuntu runners.
-# Ubuntu 24.04 apt ships megatools 1.11.1, which fails MEGA logins with
-# "API call 'us' failed: HTTP POST failed: Server returned 402" (X-Hashcash).
+# Install official MEGAcmd (mega-login/mega-put/mega-export) plus megatools
+# fallback on Ubuntu runners so MEGA uploads work natively with X-Hashcash.
 set -uo pipefail
 
 INSTALL_DIR="/opt/megatools"
 FALLBACK_VER="megatools-1.12.3.20261204"
 BASE_URL="https://xff.cz/megatools/builds"
+MEGACMD_URL="https://mega.nz/linux/repo/xUbuntu_24.04/amd64/megacmd-xUbuntu_24.04_amd64.deb"
+
+if ! command -v mega-put >/dev/null 2>&1; then
+    deb_tmp=$(mktemp -d)
+    if curl -fsSL --max-time 90 "$MEGACMD_URL" -o "${deb_tmp}/megacmd.deb" 2>/dev/null; then
+        sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
+        if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${deb_tmp}/megacmd.deb" >/dev/null 2>&1; then
+            echo "✅ Installed official MEGAcmd ($(mega-version 2>/dev/null | head -1 || echo 'ready'))"
+        fi
+    fi
+    rm -rf "$deb_tmp"
+fi
 
 _is_modern_megatools() {
     local bin="" ver major minor
