@@ -109,6 +109,7 @@ jobs:
         env:
           PASTEBIN_API_KEY: ${{ secrets.PASTEBIN_API_KEY }}
         run: |
+          git checkout -- . 2>/dev/null || true
           git pull --rebase origin main || true
           python3 scripts/format_and_upload_pastes.py || true
 

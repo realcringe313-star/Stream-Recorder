@@ -1214,8 +1214,10 @@ record_stream() {
     #   3. both are converted, counted, and only N>0 messages count as success,
     #   4. a short bounded retry covers the replay-build lag after a stream ends.
     local chat_raw="${RECORD_DIR}/chat.raw.json"
+    local chat_jsonl="${RECORD_DIR}/chat.raw.jsonl"
     local chat_output="${RECORD_DIR}/chat.json"
     local chat_err="${RECORD_DIR}/method_logs/chat.err"
+    local chat_replay_err="${RECORD_DIR}/method_logs/chat_replay.err"
     local chat_pid=""
     local chat_bin=""
 
@@ -1226,36 +1228,54 @@ record_stream() {
         return 1
     }
 
-    # raw dump (either tool's format) → compact replay; echoes message count.
+    # raw dump (either tool's format or Innertube JSONL) → compact replay; echoes message count.
     # Anything else (replay fetch, retries, tool fallback) lives in ONE place:
     # scripts/archive-chat.sh, which this function calls with --output below.
-    # Duplicating that logic here is how the two copies drifted apart before.
     _chat_normalize() {
         : > "$chat_output"
-        [[ -s "$chat_raw" ]] || { echo 0; return 0; }
         if ! command -v node >/dev/null 2>&1 || [[ ! -f "${SCRIPT_DIR}/convert-chat.mjs" ]]; then
             echo 0
             return 0
         fi
-        node "${SCRIPT_DIR}/convert-chat.mjs" "$chat_raw" "$chat_output" >>"$chat_err" 2>&1 || { echo 0; return 0; }
-        jq -r '(.messages // []) | length' "$chat_output" 2>/dev/null || echo 0
+        local src n=0
+        for src in "$chat_jsonl" "$chat_raw"; do
+            [[ -s "$src" ]] || continue
+            node "${SCRIPT_DIR}/convert-chat.mjs" "$src" "$chat_output" >>"$chat_err" 2>&1 || continue
+            n=$(jq -r '(.messages // []) | length' "$chat_output" 2>/dev/null || echo 0)
+            if (( n > 0 )); then
+                echo "$n"
+                return 0
+            fi
+        done
+        echo 0
     }
 
-    log_info "Spawning chat downloader in background..."
+    log_info "Spawning live chat capture in background..."
     : > "$chat_err"
+    : > "$chat_replay_err"
+    local -a chat_cookie_args=()
+    if recording_cookies_allowed; then
+        chat_cookie_args=(--cookies "$COOKIES_FILE")
+    fi
+
     chat_bin=$(_resolve_chat_downloader) || true
-    if [[ -n "$chat_bin" ]]; then
+    if [[ -f "${SCRIPT_DIR}/live_chat_recorder.py" ]] && command -v python3 &>/dev/null; then
+        python3 "${SCRIPT_DIR}/live_chat_recorder.py" "$video_url" \
+            --output "$chat_jsonl" ${chat_cookie_args[@]+"${chat_cookie_args[@]}"} >/dev/null 2>"$chat_err" &
+        chat_pid=$!
+        log_info "Live chat recorder started (innertube, PID: $chat_pid)"
+    elif [[ -n "$chat_bin" ]]; then
         if [[ "$chat_bin" == "__module__" ]]; then
             python3 -m chat_downloader "$video_url" --output "$chat_raw" \
-                --message_groups all >/dev/null 2>"$chat_err" &
+                ${chat_cookie_args[@]+"${chat_cookie_args[@]}"} --message_groups all >/dev/null 2>"$chat_err" &
         else
             "$chat_bin" "$video_url" --output "$chat_raw" \
-                --message_groups all >/dev/null 2>"$chat_err" &
+                ${chat_cookie_args[@]+"${chat_cookie_args[@]}"} --message_groups all >/dev/null 2>"$chat_err" &
         fi
         chat_pid=$!
         log_info "Chat downloader started (${chat_bin}, PID: $chat_pid)"
     else
-        log_warn "chat_downloader unavailable (pip install chat-downloader), live capture skipped, will use yt-dlp replay"
+        log_warn "No live chat capturer available (live_chat_recorder / chat-downloader), will try yt-dlp replay"
     fi
     
     # ── Recording Loop ───────────────────────────────────────────────────────
@@ -1330,15 +1350,19 @@ record_stream() {
     # ── Check Results ────────────────────────────────────────────────────────
     log_separator
     
-    # Stop chat downloader gracefully
+    # Stop live chat capturer gracefully
     if [[ -n "${chat_pid:-}" ]]; then
-        log_info "Stopping chat downloader..."
-        kill -2 "$chat_pid" 2>/dev/null || kill -9 "$chat_pid" 2>/dev/null
+        log_info "Stopping live chat capturer..."
+        kill -TERM "$chat_pid" 2>/dev/null || kill -9 "$chat_pid" 2>/dev/null || true
         wait "$chat_pid" 2>/dev/null || true
     fi
 
+    if [[ -s "$chat_err" ]]; then
+        log_info "Live chat capture log tail: $(tail -3 "$chat_err" 2>/dev/null | tr '\n' ' ' | cut -c1-180)"
+    fi
+
     # ── Chat validation + normalisation + fallbacks ──────────────────────────
-    # 1. convert what the background capture wrote (chat_downloader / live tail)
+    # 1. convert what the background capture wrote (live_chat_recorder / chat_downloader)
     # 2. if that is empty, run the shared capture (yt-dlp replay + retries)
     # 3. publish only a real replay: N>0 messages, never a bare `[]`
     local chat_msgs=0 chat_reason=""
@@ -1350,7 +1374,7 @@ record_stream() {
         bash "${SCRIPT_DIR}/archive-chat.sh" "$video_url" \
             --output "$chat_output" \
             --wait "${CHAT_REPLAY_WAIT:-180}" \
-            --force >>"$chat_err" 2>&1 || chat_rc=$?
+            --force >>"$chat_replay_err" 2>&1 || chat_rc=$?
         chat_msgs=0
         if [[ -s "$chat_output" ]]; then
             chat_msgs=$(jq -r '(.messages // []) | length' "$chat_output" 2>/dev/null || echo 0)
@@ -1363,12 +1387,14 @@ record_stream() {
         set_env "RECORD_CHAT_MESSAGES" "$chat_msgs"
         set_env "RECORD_CHAT_REASON"   "captured ${chat_msgs} messages"
     else
-        if [[ -z "$chat_bin" ]] && ! command -v yt-dlp >/dev/null 2>&1; then
-            chat_reason="no chat tool available (chat-downloader / yt-dlp)"
+        if [[ ! -f "${SCRIPT_DIR}/live_chat_recorder.py" ]] && [[ -z "$chat_bin" ]] && ! command -v yt-dlp >/dev/null 2>&1; then
+            chat_reason="no chat tool available (live_chat_recorder / chat-downloader / yt-dlp)"
         elif (( chat_rc == 4 )); then
             chat_reason="video turned private on YouTube after stream ended"
         else
-            chat_reason="no chat replay yet ($(tail -1 "$chat_err" 2>/dev/null | tr -d '\n' | cut -c1-70))"
+            local err_src="$chat_replay_err"
+            [[ ! -s "$err_src" ]] && err_src="$chat_err"
+            chat_reason="no chat replay yet ($(tail -1 "$err_src" 2>/dev/null | tr -d '\n' | cut -c1-70))"
         fi
         log_warn "No chat log captured, ${chat_reason}"
         set_env "RECORD_CHAT_REASON" "$chat_reason"

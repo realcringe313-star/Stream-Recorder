@@ -331,8 +331,15 @@ EOF
     while (( attempt <= max_retries )); do
         log_debug "  MEGA.nz: Upload attempt ${attempt}/${max_retries}"
 
-        local mega_error=""
-        mega_error=$(megaput --config "$mega_rc" --path "$remote_dir/" "$file" 2>&1) && {
+        local mega_error="" upload_ok=false
+        if mega_error=$(megaput --config "$mega_rc" --path "$remote_dir/" "$file" 2>&1); then
+            upload_ok=true
+        elif echo "$mega_error" | grep -qi 'already exists'; then
+            log_info "  MEGA.nz: File already present on remote, fetching existing export link..."
+            upload_ok=true
+        fi
+
+        if [[ "$upload_ok" == true ]]; then
             # Get public link
             local export_output public_link
             export_output=$(megals --config "$mega_rc" -e "$remote_path" 2>/dev/null) || \
@@ -366,16 +373,67 @@ EOF
 
             rm -f "$mega_rc"
             return 0
-        }
+        fi
 
-        log_warn "  MEGA.nz: Upload attempt ${attempt} failed"
+        log_warn "  MEGA.nz: Upload attempt ${attempt} failed (${mega_email})"
         log_warn "  MEGA.nz: Error: ${mega_error}"
+        if echo "$mega_error" | grep -qiE 'quota|overquota|too big|blocked|suspended|login failed|invalid password|eaccess|eoverquota'; then
+            log_warn "  MEGA.nz: Account-level error detected, failing fast so rotation can switch accounts"
+            break
+        fi
         (( ++attempt ))
         sleep 10
     done
 
     rm -f "$mega_rc"
-    log_error "  MEGA.nz: ❌ All ${max_retries} attempts failed"
+    log_error "  MEGA.nz: ❌ All ${max_retries} attempts failed (${mega_email})"
+    return 1
+}
+
+# Try uploading across rotated accounts in scripts/mega/accounts.csv and then
+# fall back to the original secret credentials (if distinct) before giving up.
+upload_to_mega_with_failover() {
+    local file="$1"
+    local part_name="$2"
+    local secret_email="${MEGA_SECRET_EMAIL:-}"
+    local secret_pass="${MEGA_SECRET_PASSWORD:-}"
+    local tried="|"
+
+    local total_csv=0 max_try=1 offset=0
+    if [[ -f "$SCRIPT_DIR/mega-rotate.sh" ]]; then
+        # shellcheck source=scripts/mega-rotate.sh
+        source "$SCRIPT_DIR/mega-rotate.sh"
+        total_csv=$(mega_account_count)
+    fi
+
+    if (( total_csv > 0 )); then
+        max_try=$total_csv
+        (( max_try > 5 )) && max_try=5
+        for (( offset=0; offset<max_try; offset++ )); do
+            select_mega_account "$offset" || continue
+            [[ "$tried" == *"|${MEGA_EMAIL:-}|"* ]] && continue
+            tried="${tried}${MEGA_EMAIL:-}|"
+            if MEGA_MAX_RETRIES="${MEGA_FAILOVER_RETRIES:-2}" upload_to_mega "$file" "$part_name"; then
+                return 0
+            fi
+            log_warn "  MEGA.nz: Account ${MEGA_EMAIL:-unknown} failed, rotating to next account..."
+        done
+    elif [[ -n "${MEGA_EMAIL:-}" ]] && [[ -n "${MEGA_PASSWORD:-}" ]]; then
+        tried="${tried}${MEGA_EMAIL}|"
+        if upload_to_mega "$file" "$part_name"; then
+            return 0
+        fi
+    fi
+
+    if [[ -n "$secret_email" ]] && [[ -n "$secret_pass" ]] && [[ "$tried" != *"|${secret_email}|"* ]]; then
+        log_warn "  MEGA.nz: Trying fallback secret account (${secret_email})..."
+        export MEGA_EMAIL="$secret_email"
+        export MEGA_PASSWORD="$secret_pass"
+        if upload_to_mega "$file" "$part_name"; then
+            return 0
+        fi
+    fi
+
     return 1
 }
 
@@ -1146,6 +1204,11 @@ upload_to_clouds() {
     local total_files=${#FILES[@]}
 
     # ── MEGA Account Rotation ──
+    # Preserve explicit secret credentials before mega-rotate selects a CSV account.
+    MEGA_SECRET_EMAIL="${MEGA_SECRET_EMAIL:-${MEGA_EMAIL:-}}"
+    MEGA_SECRET_PASSWORD="${MEGA_SECRET_PASSWORD:-${MEGA_PASSWORD:-}}"
+    export MEGA_SECRET_EMAIL MEGA_SECRET_PASSWORD
+
     # Source the rotation script to auto-select MEGA credentials from accounts.csv
     if [[ "${MEGA_SKIP:-false}" != "true" ]]; then
         if [[ -f "$SCRIPT_DIR/mega-rotate.sh" ]]; then
@@ -1158,7 +1221,7 @@ upload_to_clouds() {
     local active_services=0
     [[ "${GOFILE_SKIP:-false}" != "true" ]] && (( ++active_services ))
     [[ "${PIXELDRAIN_SKIP:-false}" != "true" ]] && (( ++active_services ))
-    [[ "${MEGA_SKIP:-false}" != "true" ]] && [[ -n "${MEGA_EMAIL:-}" ]] && (( ++active_services ))
+    [[ "${MEGA_SKIP:-false}" != "true" ]] && [[ -n "${MEGA_EMAIL:-}" || -n "${MEGA_SECRET_EMAIL:-}" ]] && (( ++active_services ))
     [[ "${ARCHIVE_SKIP:-false}" != "true" ]] && [[ -n "${ARCHIVE_ACCESS_KEY:-}" ]] && (( ++active_services ))
     [[ "${ST0807_SKIP:-false}" != "true" ]] && (( ++active_services ))
     [[ "${VIKINGFILE_SKIP:-false}" != "true" ]] && (( ++active_services ))
@@ -1247,16 +1310,10 @@ upload_to_clouds() {
         fi
 
         # ── 4. MEGA.nz (HD) ──
-        if [[ "${MEGA_SKIP:-false}" != "true" ]] && [[ -n "${MEGA_EMAIL:-}" ]]; then
+        if [[ "${MEGA_SKIP:-false}" != "true" ]] && [[ -n "${MEGA_EMAIL:-}" || -n "${MEGA_SECRET_EMAIL:-}" ]]; then
             (( ++expected_total_uploads ))
-            if upload_to_mega "$f" "$part_name"; then
+            if upload_to_mega_with_failover "$f" "$part_name"; then
                 (( ++svc_success ))
-            else
-                log_warn "  MEGA.nz: First attempt failed, retrying after 10s..."
-                sleep 10
-                if upload_to_mega "$f" "$part_name"; then
-                    (( ++svc_success ))
-                fi
             fi
         elif [[ "${MEGA_SKIP:-false}" == "true" ]]; then
             log_info "  MEGA.nz: Skipped (MEGA_SKIP=true)"

@@ -337,14 +337,10 @@ repair_mirrors() {
         fi
         if [[ "$need_mega" == true ]]; then
             MEGA_LINKS=()
-            # Use generated MEGA accounts from scripts/mega/accounts.csv when available.
-            # This avoids relying only on the single MEGA_EMAIL/MEGA_PASSWORD secret.
-            if [[ -f "$SCRIPT_DIR/mega-rotate.sh" ]]; then
-                # shellcheck source=scripts/mega-rotate.sh
-                source "$SCRIPT_DIR/mega-rotate.sh"
-                select_mega_account || true
-            fi
-            if upload_to_mega "$file" "HD"; then
+            MEGA_SECRET_EMAIL="${MEGA_SECRET_EMAIL:-${MEGA_EMAIL:-}}"
+            MEGA_SECRET_PASSWORD="${MEGA_SECRET_PASSWORD:-${MEGA_PASSWORD:-}}"
+            export MEGA_SECRET_EMAIL MEGA_SECRET_PASSWORD
+            if upload_to_mega_with_failover "$file" "HD"; then
                 new_mega=$(printf '%s' "${MEGA_LINKS[0]:-}" | cut -d'|' -f2 || true)
             else
                 log_warn "  MEGA upload failed for ${video_id}"

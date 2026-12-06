@@ -193,13 +193,21 @@ if (alreadyCompact(parsedWhole)) {
     if (r) messages.push(r);
   }
 } else {
-  // JSON Lines (yt-dlp .live_chat.json)
+  // JSON Lines: compact {t,a,m} rows (live_chat_recorder.py) or yt-dlp .live_chat.json
   cursor = 0;
   for (const line of text.split('\n')) {
     const l = line.trim();
     if (!l) continue;
     let e;
     try { e = JSON.parse(l); } catch { continue; }
+    if (e && typeof e === 'object' && typeof e.t === 'number' && Number.isFinite(e.t) && e.t >= 0 && typeof e.m === 'string' && e.m) {
+      const o = { t: Math.round(e.t * 10) / 10, a: String(e.a ?? ''), m: String(e.m) };
+      if (e.k === 'super') { o.p = String(e.p ?? ''); o.k = 'super'; }
+      else if (e.k === 'member') o.k = 'member';
+      cursor = Math.max(cursor, o.t);
+      messages.push(o);
+      continue;
+    }
     const r = fromYtDlp(e);
     if (r) messages.push(r);
   }

@@ -17,28 +17,35 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MEGA_CSV="${SCRIPT_DIR}/mega/accounts.csv"
 
 
+mega_account_count() {
+    if [[ -f "$MEGA_CSV" ]]; then
+        tail -n +2 "$MEGA_CSV" 2>/dev/null | grep -c '.' || echo "0"
+    else
+        echo "0"
+    fi
+}
+
 select_mega_account() {
+    local offset="${1:-0}"
     # Priority 1: Use accounts from CSV (generated accounts)
     if [[ -f "$MEGA_CSV" ]]; then
         # Count accounts (skip header)
         local total_accounts
-        total_accounts=$(tail -n +2 "$MEGA_CSV" 2>/dev/null | grep -c '.' || echo "0")
+        total_accounts=$(mega_account_count)
 
         if (( total_accounts > 0 )); then
             # ── Stateless rotation ────────────────────────────────────────────
-            # The previous version persisted .last_account_index to the runner's
-            # disk, which is wiped on every fresh runner → it always reused
-            # account #0. Instead we derive the index deterministically from the
-            # current epoch-day, so accounts rotate over time WITHOUT needing to
-            # persist state across ephemeral runners. An explicit MEGA_ROTATE_INDEX
-            # env var (if set) overrides for manual control.
-            local next_index
+            # Derive the base index deterministically from UTC epoch-day so
+            # ephemeral runners rotate daily; optional offset lets callers
+            # fail over across the remaining accounts on quota/login errors.
+            local base_index next_index
             if [[ -n "${MEGA_ROTATE_INDEX:-}" ]]; then
-                next_index=$(( MEGA_ROTATE_INDEX % total_accounts ))
+                base_index=$(( MEGA_ROTATE_INDEX % total_accounts ))
             else
                 local epoch_day=$(( $(date -u +%s) / 86400 ))
-                next_index=$(( epoch_day % total_accounts ))
+                base_index=$(( epoch_day % total_accounts ))
             fi
+            next_index=$(( (base_index + offset) % total_accounts ))
 
             # Line number in CSV (index + 2 to skip header, +1 for 1-based)
             local line_num=$(( next_index + 2 ))

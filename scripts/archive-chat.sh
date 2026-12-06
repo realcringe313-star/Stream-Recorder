@@ -96,15 +96,31 @@ if ! command -v node >/dev/null 2>&1; then
     exit 3
 fi
 
-# One pass over both tools. Echoes the best message count found and leaves the
-# winning dump in $TMP_DIR/best.<ext> (empty string when nothing was captured).
+_chat_cookie_args() {
+    [[ "${PUBLIC_STREAM_ONLY:-false}" != "true" ]] || return 0
+    [[ "${COOKIE_STATUS:-}" == "valid" || "${COOKIE_STATUS:-}" == "valid_unverified" ]] || return 0
+    local cfile="${COOKIES_FILE:-cookies.txt}"
+    [[ -f "$cfile" && -s "$cfile" ]] || return 0
+    printf '%s\n' "--cookies" "$cfile"
+}
+
+is_permanently_unavailable() {
+    grep -qiE 'Private video|Video unavailable|This video (has been removed|is unavailable|is private)|members-only' \
+        "$TMP_DIR/ytdlp.log" "$TMP_DIR/cdl.log" 2>/dev/null
+}
+
+# One pass over capture tools. Echoes the best message count found and leaves the
+# winning dump in $TMP_DIR/best.json (empty string when nothing was captured).
 capture_once() {
     local best=0 bestfile=""
+    local -a cookie_args=()
+    mapfile -t cookie_args < <(_chat_cookie_args)
 
     if command -v yt-dlp >/dev/null 2>&1; then
         mkdir -p "$TMP_DIR/ytdlp"
         timeout "$tool_timeout" yt-dlp --skip-download --write-subs --sub-langs live_chat \
             --no-warnings --no-progress \
+            ${cookie_args[@]+"${cookie_args[@]}"} \
             -o "$TMP_DIR/ytdlp/%(id)s" \
             "$url" >"$TMP_DIR/ytdlp.log" 2>&1 || true
 
@@ -115,7 +131,7 @@ capture_once() {
             n=$(message_count "$cand")
             (( n > best )) && { best=$n; bestfile="$cand"; }
         fi
-        echo "  yt-dlp: ${best} messages" >&2
+        echo "  yt-dlp: ${best} messages ($(tail -1 "$TMP_DIR/ytdlp.log" 2>/dev/null | cut -c1-90))" >&2
     fi
 
     if (( best == 0 )); then
@@ -128,10 +144,10 @@ capture_once() {
             local cdl="$TMP_DIR/cdl.json"
             if [[ "$chat_bin" == "__module__" ]]; then
                 timeout "$tool_timeout" python3 -m chat_downloader "$url" \
-                    --output "$cdl" --message_groups all >"$TMP_DIR/cdl.log" 2>&1 || true
+                    ${cookie_args[@]+"${cookie_args[@]}"} --output "$cdl" --message_groups all >"$TMP_DIR/cdl.log" 2>&1 || true
             else
                 timeout "$tool_timeout" "$chat_bin" "$url" \
-                    --output "$cdl" --message_groups all >"$TMP_DIR/cdl.log" 2>&1 || true
+                    ${cookie_args[@]+"${cookie_args[@]}"} --output "$cdl" --message_groups all >"$TMP_DIR/cdl.log" 2>&1 || true
             fi
             if [[ -s "$cdl" ]]; then
                 local n
@@ -142,15 +158,22 @@ capture_once() {
         fi
     fi
 
+    if (( best == 0 )) && ! is_permanently_unavailable && [[ -f "$REPO_DIR/scripts/live_chat_recorder.py" ]] && command -v python3 >/dev/null 2>&1; then
+        local lc="$TMP_DIR/lc.jsonl"
+        timeout 25 python3 "$REPO_DIR/scripts/live_chat_recorder.py" "$url" \
+            --once ${cookie_args[@]+"${cookie_args[@]}"} --output "$lc" >"$TMP_DIR/lc.log" 2>&1 || true
+        if [[ -s "$lc" ]]; then
+            local n
+            n=$(message_count "$lc")
+            (( n > best )) && { best=$n; bestfile="$lc"; }
+        fi
+        echo "  live_chat_recorder: ${best} messages ($(tail -1 "$TMP_DIR/lc.log" 2>/dev/null | cut -c1-90))" >&2
+    fi
+
     if (( best > 0 )) && [[ -n "$bestfile" ]]; then
         cp -f "$bestfile" "$TMP_DIR/best.json" 2>/dev/null || true
     fi
     echo "$best"
-}
-
-is_permanently_unavailable() {
-    grep -qiE 'Private video|Video unavailable|This video (has been removed|is unavailable|is private)|members-only' \
-        "$TMP_DIR/ytdlp.log" "$TMP_DIR/cdl.log" 2>/dev/null
 }
 
 echo " capturing live chat for $video_id (while still public)…"
