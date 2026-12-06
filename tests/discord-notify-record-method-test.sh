@@ -88,6 +88,7 @@ if [[ -s "$FIX/payload.json" ]]; then ok "webhook payload captured"; else bad "n
 via=$(field " Recorded via")
 [[ "$via" == *"K: Real browser session"* ]] && ok "'Recorded via' names the winning method" || bad "'Recorded via' = '${via}'"
 [[ "$via" == *"SeleniumBase CDP + ffmpeg"* ]] && ok "'Recorded via' names the tool (CDP, not cookies)" || bad "tool missing from 'Recorded via'"
+[[ "$via" != *'\n'* ]] && ok "'Recorded via' uses a real newline (no literal \\n)" || bad "'Recorded via' has literal \\n: ${via}"
 auth=$(field " Cookies")
 [[ "$auth" == *"cookieless"* ]] && ok "'Cookies' field says cookieless" || bad "'Cookies' field = '${auth}'"
 chat=$(field " Live Chat")

@@ -1344,12 +1344,13 @@ record_stream() {
     local chat_msgs=0 chat_reason=""
     chat_msgs=$(_chat_normalize)
 
+    local chat_rc=0
     if (( chat_msgs == 0 )); then
         log_warn "Live chat capture empty or missing, fetching the replay (yt-dlp + chat-downloader)…"
         bash "${SCRIPT_DIR}/archive-chat.sh" "$video_url" \
             --output "$chat_output" \
             --wait "${CHAT_REPLAY_WAIT:-180}" \
-            --force >>"$chat_err" 2>&1 || true
+            --force >>"$chat_err" 2>&1 || chat_rc=$?
         chat_msgs=0
         if [[ -s "$chat_output" ]]; then
             chat_msgs=$(jq -r '(.messages // []) | length' "$chat_output" 2>/dev/null || echo 0)
@@ -1364,8 +1365,10 @@ record_stream() {
     else
         if [[ -z "$chat_bin" ]] && ! command -v yt-dlp >/dev/null 2>&1; then
             chat_reason="no chat tool available (chat-downloader / yt-dlp)"
+        elif (( chat_rc == 4 )); then
+            chat_reason="video turned private on YouTube after stream ended"
         else
-            chat_reason="no chat replay yet ($(tail -1 "$chat_err" 2>/dev/null | tr -d '\n' | cut -c1-90))"
+            chat_reason="no chat replay yet ($(tail -1 "$chat_err" 2>/dev/null | tr -d '\n' | cut -c1-70))"
         fi
         log_warn "No chat log captured, ${chat_reason}"
         set_env "RECORD_CHAT_REASON" "$chat_reason"

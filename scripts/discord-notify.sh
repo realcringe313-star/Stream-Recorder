@@ -419,7 +419,7 @@ notify_recording_complete() {
     esac
 
     local method_val="$record_method"
-    [[ -n "$record_tool" && "$record_tool" != "unknown" ]] && method_val+="\n\`${record_tool}\`"
+    [[ -n "$record_tool" && "$record_tool" != "unknown" ]] && method_val+=$'\n'"\`${record_tool}\`"
 
     # Color based on upload success
     local color=5763757         # green, all good
@@ -523,10 +523,13 @@ notify_recording_complete() {
         chat_note="${chat_note//\`/}"
         chat_note="${chat_note//$'\n'/ }"
         (( ${#chat_note} > 90 )) && chat_note="${chat_note:0:89}…"
-        chat_status+="\n\`${chat_note}\`"
+        chat_status+=$'\n'"\`${chat_note}\`"
     fi
 
     # Build upload status summary line
+    local st0807_label="0807.st"
+    [[ "$st0807_url" == *dropdrive* ]] && st0807_label="DropDrive"
+
     local upstatus=""
     upstatus+=$(if [[ -n "$gofile_url" ]]; then echo "Gofile ✅"; else echo "Gofile ❌"; fi)
     upstatus+=" · "
@@ -536,7 +539,7 @@ notify_recording_complete() {
     upstatus+=" · "
     upstatus+=$(if [[ -n "$mega_url" ]]; then echo "MEGA ✅"; else echo "MEGA ❌"; fi)
     upstatus+=" · "
-    upstatus+=$(if [[ -n "$st0807_url" ]]; then echo "0807.st ✅"; else echo "0807.st ❌"; fi)
+    upstatus+=$(if [[ -n "$st0807_url" ]]; then echo "${st0807_label} ✅"; else echo "${st0807_label} ❌"; fi)
     upstatus+=" · "
     upstatus+=$(if [[ -n "$vikingfile_url" ]]; then echo "VikingFile ✅"; else echo "VikingFile ❌"; fi)
     
@@ -568,6 +571,7 @@ notify_recording_complete() {
         --arg archive_url      "$archive_url" \
         --arg archive_id       "$archive_id" \
         --arg mega_url         "$mega_url" \
+        --arg st0807_label     "$st0807_label" \
         --arg st0807_url       "$st0807_url" \
         --arg vikingfile_url   "$vikingfile_url" \
         --arg chat_status    "$chat_status" \
@@ -618,7 +622,7 @@ notify_recording_complete() {
                         (if $pixeldrain_url  != "" then { name: " Pixeldrain",     value: ("[Download](" + $pixeldrain_url + ")"),                inline: true } else empty end),
                         (if $archive_url     != "" then { name: " Archive.org",  value: ("[Permanent Link](" + $archive_url + ")\n`" + $archive_id + "`"), inline: false } else empty end),
                         (if $mega_url        != "" then { name: " MEGA.nz",      value: ("[Download (Permanent)](" + $mega_url + ")"),               inline: true } else empty end),
-                        (if $st0807_url      != "" then { name: " 0807.st",       value: ("[Watch / Download](" + $st0807_url + ")"),              inline: true } else empty end),
+                        (if $st0807_url      != "" then { name: (" " + $st0807_label), value: ("[Watch / Download](" + $st0807_url + ")"),           inline: true } else empty end),
                         (if $vikingfile_url  != "" then { name: " VikingFile",    value: ("[Download](" + $vikingfile_url + ")"),                   inline: true } else empty end),
                         
                         
