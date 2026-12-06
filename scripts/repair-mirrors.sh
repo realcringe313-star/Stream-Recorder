@@ -276,7 +276,7 @@ repair_mirrors() {
             _is_pixeldrain_alive "$pixel_old" || need_pixel=true
         fi
         if [[ "$destinations" == *mega* ]]; then
-            if [[ "${FORCE_REPAIR:-false}" == "true" ]] || [[ -z "$mega_old" ]] || [[ "$mega_old" != *mega.nz* ]]; then need_mega=true; fi
+            if [[ "${FORCE_REPAIR:-false}" == "true" ]] || [[ -z "$mega_old" ]] || [[ "$mega_old" != *mega.nz/file/* && "$mega_old" != *mega.nz/#!* ]]; then need_mega=true; fi
         fi
         if [[ "$destinations" == *st0807* || "$destinations" == *0807* ]]; then
             local st0807_rc=0
