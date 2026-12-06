@@ -1,13 +1,35 @@
 {
-  "updated_at": "2026-12-05T20:33:33Z",
+  "updated_at": "2026-12-06T07:35:33Z",
   "summary": {
-    "total": 26,
-    "healthy": 26,
+    "total": 27,
+    "healthy": 27,
     "degraded": 0,
-    "dead_links": 27,
+    "dead_links": 28,
     "unverifiable_links": 0
   },
   "recordings": [
+    {
+      "video_id": "2LaaLcPd_kc",
+      "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-12-06",
+      "alive": 5,
+      "dead": 0,
+      "unverifiable": 0,
+      "healthy": true,
+      "permanent_ok": true,
+      "fast_ok": true,
+      "mirrors": {
+        "archive": "alive",
+        "gofile": "alive",
+        "pixeldrain": "alive",
+        "mega": null,
+        "github": null,
+        "st0807": "alive",
+        "vikingfile": "alive",
+        "telegram": "alive",
+        "youtube": "dead",
+        "archive_direct": "alive"
+      }
+    },
     {
       "video_id": "rWw7uqtUmso",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-11-15",
@@ -297,8 +319,8 @@
     {
       "video_id": "YsaWlm-YVxY",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-09-13",
-      "alive": 5,
-      "dead": 2,
+      "alive": 6,
+      "dead": 1,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -310,7 +332,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "dead",
+        "vikingfile": "alive",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
@@ -341,8 +363,8 @@
     {
       "video_id": "ASWJmIsyd9s",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-08-13",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -354,7 +376,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "alive",
+        "vikingfile": "dead",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
@@ -385,8 +407,8 @@
     {
       "video_id": "6AlPqgkHC-Q",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-08-10",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -398,7 +420,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "alive",
+        "vikingfile": "dead",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
@@ -429,8 +451,8 @@
     {
       "video_id": "X05zRHM4kVs",
       "title": "Forced Recording 2026-07-27",
-      "alive": 5,
-      "dead": 2,
+      "alive": 6,
+      "dead": 1,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -442,7 +464,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "dead",
+        "vikingfile": "alive",
         "telegram": "alive",
         "youtube": "alive",
         "archive_direct": "alive"
@@ -473,8 +495,8 @@
     {
       "video_id": "vSKAJZkhuq4",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -486,7 +508,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "alive",
+        "vikingfile": "dead",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
