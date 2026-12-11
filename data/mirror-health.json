@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-10T22:44:53Z",
+  "updated_at": "2026-12-11T15:09:10Z",
   "summary": {
     "total": 27,
     "healthy": 27,
     "degraded": 0,
-    "dead_links": 24,
-    "unverifiable_links": 2
+    "dead_links": 25,
+    "unverifiable_links": 1
   },
   "recordings": [
     {
@@ -143,8 +143,8 @@
     {
       "video_id": "NvSiCWx_Zoc",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-10-25",
-      "alive": 5,
-      "dead": 2,
+      "alive": 6,
+      "dead": 1,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -156,7 +156,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "dead",
+        "vikingfile": "alive",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
@@ -386,8 +386,8 @@
       "video_id": "lZwdaI5i9MA",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-08-13",
       "alive": 6,
-      "dead": 0,
-      "unverifiable": 1,
+      "dead": 1,
+      "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
       "fast_ok": true,
@@ -396,7 +396,7 @@
         "gofile": "alive",
         "pixeldrain": "alive",
         "mega": "alive",
-        "github": "unverifiable",
+        "github": "dead",
         "st0807": "alive",
         "vikingfile": "alive",
         "telegram": "alive",
@@ -407,18 +407,18 @@
     {
       "video_id": "6AlPqgkHC-Q",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-08-10",
-      "alive": 6,
-      "dead": 0,
+      "alive": 5,
+      "dead": 1,
       "unverifiable": 1,
       "healthy": true,
       "permanent_ok": true,
       "fast_ok": true,
       "mirrors": {
-        "archive": "alive",
+        "archive": "unverifiable",
         "gofile": "alive",
         "pixeldrain": "alive",
         "mega": "alive",
-        "github": "unverifiable",
+        "github": "dead",
         "st0807": "alive",
         "vikingfile": "alive",
         "telegram": "alive",
