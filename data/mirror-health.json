@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-11T15:09:10Z",
+  "updated_at": "2026-12-12T09:38:00Z",
   "summary": {
     "total": 27,
     "healthy": 27,
     "degraded": 0,
-    "dead_links": 25,
-    "unverifiable_links": 1
+    "dead_links": 27,
+    "unverifiable_links": 0
   },
   "recordings": [
     {
@@ -55,15 +55,15 @@
     {
       "video_id": "tPCLgZ-BbeU",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-11-14",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
       "fast_ok": true,
       "mirrors": {
         "archive": "alive",
-        "gofile": "alive",
+        "gofile": "dead",
         "pixeldrain": "alive",
         "mega": "alive",
         "github": "dead",
@@ -275,15 +275,15 @@
     {
       "video_id": "0k1yY4S4PEE",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-09-24",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
       "fast_ok": true,
       "mirrors": {
         "archive": "alive",
-        "gofile": "alive",
+        "gofile": "dead",
         "pixeldrain": "alive",
         "mega": "alive",
         "github": "dead",
@@ -407,14 +407,14 @@
     {
       "video_id": "6AlPqgkHC-Q",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-08-10",
-      "alive": 5,
+      "alive": 6,
       "dead": 1,
-      "unverifiable": 1,
+      "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
       "fast_ok": true,
       "mirrors": {
-        "archive": "unverifiable",
+        "archive": "alive",
         "gofile": "alive",
         "pixeldrain": "alive",
         "mega": "alive",
