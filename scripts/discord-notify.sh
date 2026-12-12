@@ -780,7 +780,7 @@ notify_recording_failed() {
             }]
         }')
 
-    send_discord_webhook "$payload" "alerts"
+    send_discord_webhook "$payload" "reports"
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -976,7 +976,7 @@ notify_system_health() {
                     timestamp: $timestamp
                 }]
             }')
-        send_discord_webhook "$payload" "alerts"
+        send_discord_webhook "$payload" "reports"
         return 0
     fi
 

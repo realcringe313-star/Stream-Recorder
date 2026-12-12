@@ -38,6 +38,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  DISCORD_WEBHOOK_REPORTS: ${{ secrets.DISCORD_WEBHOOK_REPORTS }}
   DISCORD_WEBHOOK_ALERTS: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
   DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
   TZ: Asia/Karachi
@@ -145,7 +146,7 @@ jobs:
       - name: "Discord alert on failure"
         if: failure()
         run: |
-          WEBHOOK="${DISCORD_WEBHOOK_ALERTS:-$DISCORD_WEBHOOK_URL}"
+          WEBHOOK="${DISCORD_WEBHOOK_REPORTS:-${DISCORD_WEBHOOK_ALERTS:-$DISCORD_WEBHOOK_URL}}"
           [[ -z "$WEBHOOK" ]] && exit 0
           jq -n \
             --arg run "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \

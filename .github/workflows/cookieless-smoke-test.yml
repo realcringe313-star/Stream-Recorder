@@ -42,6 +42,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  DISCORD_WEBHOOK_REPORTS: ${{ secrets.DISCORD_WEBHOOK_REPORTS }}
   DISCORD_WEBHOOK_ALERTS: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
   DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
   WARP_LICENSE_KEY: ${{ secrets.WARP_LICENSE_KEY }}
@@ -164,7 +165,7 @@ jobs:
       - name: "Discord alert only when the recorder is at risk"
         if: always() && steps.tests.outcome == 'failure'
         run: |
-          WEBHOOK="${DISCORD_WEBHOOK_ALERTS:-$DISCORD_WEBHOOK_URL}"
+          WEBHOOK="${DISCORD_WEBHOOK_REPORTS:-${DISCORD_WEBHOOK_ALERTS:-$DISCORD_WEBHOOK_URL}}"
           [[ -z "$WEBHOOK" ]] && { echo "No webhook"; exit 0; }
           PASSED="${{ steps.tests.outputs.passed }}"
           TOTAL="${{ steps.tests.outputs.total }}"

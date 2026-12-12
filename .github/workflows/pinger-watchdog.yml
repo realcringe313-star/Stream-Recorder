@@ -37,6 +37,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  DISCORD_WEBHOOK_REPORTS: ${{ secrets.DISCORD_WEBHOOK_REPORTS }}
   DISCORD_WEBHOOK_ALERTS: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
   DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
   AVATAR_URL: ${{ secrets.AVATAR_URL }}
@@ -120,7 +121,7 @@ jobs:
         run: |
           MSG="🚨 **Recorder coverage watchdog**:"$'\n'"$(cat /tmp/watchdog-reason.txt)"$'\n'"If a stream goes live now it could be missed. Check the Recorder night watch chain and GitHub Actions."
           echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
-          WEBHOOK="${DISCORD_WEBHOOK_ALERTS:-${DISCORD_WEBHOOK_URL:-}}"
+          WEBHOOK="${DISCORD_WEBHOOK_REPORTS:-${DISCORD_WEBHOOK_ALERTS:-${DISCORD_WEBHOOK_URL:-}}}"
           if [[ -n "$WEBHOOK" ]]; then
             curl -fsS -X POST "$WEBHOOK" -H "Content-Type: application/json" \
               -d "$(jq -n --arg m "$MSG" --arg a "${AVATAR_URL:-}" \

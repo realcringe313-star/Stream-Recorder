@@ -32,6 +32,7 @@ concurrency:
 env:
   GH_PAT: ${{ secrets.GH_PAT }}
   DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+  DISCORD_WEBHOOK_REPORTS: ${{ secrets.DISCORD_WEBHOOK_REPORTS }}
   DISCORD_WEBHOOK_ALERTS: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
   AVATAR_URL: ${{ secrets.AVATAR_URL }}
   TZ: Asia/Karachi
@@ -78,7 +79,7 @@ jobs:
             exit 0
           fi
 
-          WEBHOOK="${DISCORD_WEBHOOK_ALERTS:-${DISCORD_WEBHOOK_URL:-}}"
+          WEBHOOK="${DISCORD_WEBHOOK_REPORTS:-${DISCORD_WEBHOOK_ALERTS:-${DISCORD_WEBHOOK_URL:-}}}"
           [[ -z "$WEBHOOK" ]] && exit 0
           # Discord caps an embed description at 4096 chars; a 400 here would
           # turn the alert itself into a failure. Keep the first ~3500 chars.
