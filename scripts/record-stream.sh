@@ -823,7 +823,9 @@ _record_browser_manifests() {
         # In-page app-client manifests must be fetched with that app's UA.
         local hls_ua
         hls_ua=$(browser_session_jq hls_user_agent)
-        _record_from_manifest "HLS manifest" "$output_file" "${hls_ua:-$ua}" single -seg_max_retry 10 -m3u8_hold_counters 20 -i "$hls" && return 0
+        local -a hls_start_args=()
+        [[ "${METHOD_K_LIVE_FROM_START:-false}" == "true" ]] && hls_start_args=(-live_start_index 0)
+        _record_from_manifest "HLS manifest" "$output_file" "${hls_ua:-$ua}" single ${hls_start_args[@]+"${hls_start_args[@]}"} -seg_max_retry 10 -m3u8_hold_counters 20 -i "$hls" && return 0
     fi
     if [[ -n "$dash" ]]; then
         _record_from_manifest "DASH manifest" "$output_file" "$ua" single -i "$dash" && return 0
@@ -892,7 +894,9 @@ _record_k_continuous() {
         fi
 
         part="${parts_dir}/part_$(printf '%03d' "$n").mp4"
-        ( export MAX_RECORD_DURATION="$remaining"; _record_browser_manifests "$part" "$ua" ) || true
+        local k_from_start="false"
+        (( n == 0 )) && [[ "${CUSTOM_DURATION_MODE:-false}" != "true" ]] && k_from_start="true"
+        ( export MAX_RECORD_DURATION="$remaining" METHOD_K_LIVE_FROM_START="$k_from_start"; _record_browser_manifests "$part" "$ua" ) || true
         if is_valid_video "$part" 51200; then
             parts+=("$part"); fails=0
             log_info "  Method K: part $((n + 1)) saved ($(format_size "$(get_file_size "$part")"))"
