@@ -706,18 +706,13 @@ is_stream_still_live() {
     local user_agent
     user_agent=$(rotate_user_agent)
     local bypass_cookie="CONSENT=YES+cb.20230101-00-p0.en+FX+414; SOCS=CAI"
-    # Use the real YouTube auth cookies when available, YouTube frequently
-    # omits isLiveNow (and serves a consent/sign-in page) to unauthenticated
-    # datacenter/WARP IPs even for genuinely-live streams. Detection already
-    # authenticated successfully with these cookies; reuse them here so the
-    # recheck doesn't false-negative on a live stream and abort the recording.
     local -a curl_cookie_args=(-H "Cookie: ${bypass_cookie}")
     if [[ -f "${COOKIES_FILE:-cookies.txt}" ]] && [[ -s "${COOKIES_FILE:-cookies.txt}" ]]; then
         curl_cookie_args=(-b "${COOKIES_FILE:-cookies.txt}")
     fi
     
     # Method A: Direct video page check with bypass cookies (Fastest & most accurate)
-    local video_page
+    local video_page="" saw_botwall=false
     video_page=$(curl -s --max-time 15 \
         -H "User-Agent: ${user_agent}" \
         "${curl_cookie_args[@]}" \
@@ -727,60 +722,64 @@ is_stream_still_live() {
     if grep -qE '"isLiveNow"\s*:\s*true' <<< "$video_page"; then
         return 0
     fi
-
-    # v5 FIX (complete): a scheduled premiere shows isUpcoming=true but has
-    # NOT started. Detection treats is_upcoming as not-live (see Method 2),
-    # and the recheck must agree, or FORCE_RECORD / the recording loop would
-    # commit to a doomed recording and burn the 300-min timeout waiting for a
-    # stream that has not gone live (EGbDB405YSw infinite-loop incident).
     if grep -qE '"isUpcoming"\s*:\s*true' <<< "$video_page"; then
         log_info "Scheduled premiere detected on $video_id, not live yet"
         return 1
     fi
-    
-    # Method B: yt-dlp json check (with cookies for WARP IP authentication)
-    local json_blob is_live live_status
-    local -a yt_cookies=()
-    if [[ -f "${COOKIES_FILE:-cookies.txt}" ]] && [[ -s "${COOKIES_FILE:-cookies.txt}" ]]; then
-        yt_cookies=(--cookies "${COOKIES_FILE:-cookies.txt}")
-    fi
-    json_blob=$(timeout 30 yt-dlp --dump-json --no-download \
-        "${yt_cookies[@]}" \
-        --extractor-args "youtube:player_client=mweb" \
-        --no-check-formats --ignore-no-formats-error \
-        --socket-timeout 15 \
-        "https://www.youtube.com/watch?v=${video_id}" 2>/dev/null)
-    is_live=$(echo "$json_blob" | jq -r '.is_live // false' 2>/dev/null)
-    live_status=$(echo "$json_blob" | jq -r '.live_status // "not_live"' 2>/dev/null)
-    if [[ "$is_live" == "true" ]] || [[ "$live_status" == "is_live" ]]; then
-        return 0
-    fi
-    # v5 FIX (complete): is_upcoming is not live yet, same policy as detection.
-    if [[ "$live_status" == "is_upcoming" ]]; then
-        log_info "Method B: event upcoming, not live yet"
-        return 1
+    if [[ -z "$video_page" ]] || _is_botwall_text "$video_page" || grep -qiE '"status"\s*:\s*"LOGIN_REQUIRED"|consent\.youtube\.com' <<< "$video_page"; then
+        saw_botwall=true
     fi
 
-    # v5 FIX: the mweb client systematically false-negatives live streams on
-    # WARP/GitHub IPs (it reported "not live" for a genuinely-live stream,
-    # EGbDB405YSw on 2026-07-26, which broke the recheck and triggered an
-    # infinite detect→abort→retry→Discord-spam loop). The `web` client is what
-    # detection Method 2 uses successfully, retry with it before declaring the
-    # stream not-live.
-    local web_blob web_live web_status
-    web_blob=$(timeout 30 yt-dlp --dump-json --no-download \
-        "${yt_cookies[@]}" \
-        --user-agent "$user_agent" \
-        --extractor-args "youtube:player_client=web" \
-        --no-check-formats --ignore-no-formats-error \
-        --socket-timeout 15 \
-        "https://www.youtube.com/watch?v=${video_id}" 2>/dev/null)
-    web_live=$(echo "$web_blob" | jq -r '.is_live // false' 2>/dev/null)
-    web_status=$(echo "$web_blob" | jq -r '.live_status // "not_live"' 2>/dev/null)
-    # Consistent with the rest of this file: is_upcoming is NOT live yet, so a
-    # scheduled-but-not-started premiere must not make the recheck return "live".
-    if [[ "$web_live" == "true" ]] || [[ "$web_status" == "is_live" ]]; then
-        return 0
+    # Method B: Channel /live redirect check (immune to watch-page player bot walls)
+    if declare -F get_live_url >/dev/null 2>&1; then
+        local live_url final_url
+        live_url=$(get_live_url)
+        final_url=$(curl -sL -o /dev/null -w '%{url_effective}' --max-time 12 \
+            -H "User-Agent: ${user_agent}" \
+            "${curl_cookie_args[@]}" \
+            "$live_url" 2>/dev/null) || final_url=""
+        if [[ "$final_url" == *"$video_id"* ]]; then
+            return 0
+        fi
+    fi
+
+    # Method C: yt-dlp json check across resilient clients (android_vr/mediaconnect/web/mweb)
+    local -a yt_cookies=()
+    if [[ "${PUBLIC_STREAM_ONLY:-false}" != "true" ]] && [[ -f "${COOKIES_FILE:-cookies.txt}" ]] && [[ -s "${COOKIES_FILE:-cookies.txt}" ]]; then
+        yt_cookies=(--cookies "${COOKIES_FILE:-cookies.txt}")
+    fi
+    if command -v yt-dlp >/dev/null 2>&1; then
+        local client blob is_live live_status any_json=false
+        for client in android_vr mediaconnect mweb web; do
+            blob=$(timeout 25 yt-dlp --dump-json --no-download \
+                ${yt_cookies[@]+"${yt_cookies[@]}"} \
+                --user-agent "$user_agent" \
+                --extractor-args "youtube:player_client=${client}" \
+                --no-check-formats --ignore-no-formats-error \
+                --socket-timeout 15 \
+                "https://www.youtube.com/watch?v=${video_id}" 2>/dev/null) || blob=""
+            [[ -n "$blob" ]] && any_json=true
+            is_live=$(echo "$blob" | jq -r '.is_live // false' 2>/dev/null || echo false)
+            live_status=$(echo "$blob" | jq -r '.live_status // "not_live"' 2>/dev/null || echo not_live)
+            if [[ "$is_live" == "true" ]] || [[ "$live_status" == "is_live" ]]; then
+                return 0
+            fi
+            if [[ "$live_status" == "is_upcoming" ]]; then
+                log_info "Method C (${client}): event upcoming, not live yet"
+                return 1
+            fi
+        done
+        [[ "$any_json" == "false" ]] && saw_botwall=true
+    fi
+
+    # Method D: Real browser check when HTTP probes hit a bot/login wall on WARP
+    if [[ "$saw_botwall" == "true" ]] && declare -F browser_session_available >/dev/null 2>&1 && browser_session_available; then
+        if BROWSER_SESSION_MAX_AGE=0 browser_mint_session "https://www.youtube.com/watch?v=${video_id}" >/dev/null 2>&1; then
+            if [[ "$(browser_session_jq blocked 2>/dev/null || echo true)" != "true" ]] \
+                && [[ "$(browser_session_jq is_live 2>/dev/null || echo false)" == "true" ]]; then
+                return 0
+            fi
+        fi
     fi
 
     return 1

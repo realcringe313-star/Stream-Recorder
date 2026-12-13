@@ -546,11 +546,23 @@ def capture_cdp_session(url: str, outdir: str, headed: bool = False,
             if not kwargs["browser_executable_path"]:
                 raise ValueError("set BROWSER_BINARY when attaching to a remote/dedicated Chrome")
             log(f"  attaching to dedicated CDP browser at {cdp_host}:{cdp_port}")
-        else:
-            profile_context = tempfile.TemporaryDirectory(prefix="stream-recorder-cdp-")
-            kwargs.update(user_data_dir=profile_context.name,
-                          sandbox=os.environ.get("BROWSER_NO_SANDBOX", "false").lower() != "true")
-        sb = sb_cdp.Chrome(**kwargs)
+        for launch_try in (1, 2):
+            try:
+                if not (cdp_host or cdp_port):
+                    if profile_context is not None:
+                        profile_context.cleanup()
+                    profile_context = tempfile.TemporaryDirectory(prefix="stream-recorder-cdp-")
+                    kwargs.update(
+                        user_data_dir=profile_context.name,
+                        sandbox=os.environ.get("BROWSER_NO_SANDBOX", "false").lower() != "true",
+                    )
+                sb = sb_cdp.Chrome(**kwargs)
+                break
+            except Exception as launch_exc:
+                if launch_try == 2 or (cdp_host or cdp_port):
+                    raise
+                log(f"  CDP browser launch attempt {launch_try} failed ({launch_exc}); retrying in 2s...")
+                time.sleep(2)
         sb.goto(url)
         deadline = time.monotonic() + max(1, max_wait)
         captcha_tried = False

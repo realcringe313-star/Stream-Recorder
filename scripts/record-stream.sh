@@ -838,13 +838,32 @@ _record_browser_manifests() {
     return 1
 }
 
-# Continuous Method K (2026-11-23). Through WARP, googlevideo drops a live
-# HLS session after ~40-90s (segments start 403ing as the WARP egress IP
-# shifts), and ffmpeg then exits "successfully" with a short file. The outer
-# loop only allows MAX_RECORD_ATTEMPTS with a 60s+ cooldown, so a 2h stream
-# would be mostly lost. Here we keep re-capturing a fresh in-page manifest and
-# recording the next part until the time budget is used or the stream ends,
-# then stitch the parts with a lossless concat.
+# Returns 0 when background live-chat capture is still running and received
+# updates within max_age_sec (default 120s) — strong proof the stream is live
+# even when HTTP probes hit a WARP bot wall.
+_chat_is_actively_growing() {
+    local chat_jsonl="${1:-${RECORD_DIR:-/tmp/stream-recorder}/chat.raw.jsonl}"
+    local chat_raw="${2:-${RECORD_DIR:-/tmp/stream-recorder}/chat.raw.json}"
+    local chat_pid="${3:-}"
+    local max_age="${4:-120}"
+    [[ -n "$chat_pid" ]] && kill -0 "$chat_pid" 2>/dev/null || return 1
+    local now mtime f
+    now=$(date +%s)
+    for f in "$chat_jsonl" "$chat_raw"; do
+        [[ -s "$f" ]] || continue
+        mtime=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)
+        if (( now - mtime <= max_age )); then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Continuous Method K (2026-11-23, hardened 2026-12-13). Through WARP, googlevideo
+# drops a live HLS session after ~40-90s or ~18m (segments start 403ing as the
+# WARP egress IP shifts), and ffmpeg exits with a short file. Keep capturing
+# fresh in-page manifests until the stream is CONFIRMED ended (or time budget
+# is spent), and re-encode-concat if lossless concat rejects mismatched parts.
 _record_k_continuous() {
     local output_file="$1" ua="$2" video_url="$3" vid="$4"
     local budget="${MAX_RECORD_DURATION:-18000}"
@@ -852,11 +871,26 @@ _record_k_continuous() {
     local parts_dir="${output_file%.*}_kparts"
     mkdir -p "$parts_dir"
     local -a parts=()
-    local n=0 fails=0 remaining part
+    local n=0 fails=0 remaining part need_remint=false
     while :; do
         remaining=$(( deadline - $(date +%s) ))
         (( n > 0 && remaining < 20 )) && break
         (( remaining < 1 )) && remaining=1
+
+        if [[ "$need_remint" == "true" ]]; then
+            BROWSER_SESSION_MAX_AGE=0 browser_mint_session "$video_url" >/dev/null 2>&1 || true
+            local b_blocked b_vid b_live
+            b_blocked=$(browser_session_jq blocked 2>/dev/null || echo "")
+            b_vid=$(browser_session_jq video_id 2>/dev/null || echo "")
+            b_live=$(browser_session_jq is_live 2>/dev/null || echo "")
+            if [[ "$b_blocked" != "true" && "$b_vid" == "$vid" && "$b_live" == "false" ]] \
+                && ! _chat_is_actively_growing "" "" "${LIVE_CHAT_PID:-}"; then
+                log_info "  Method K: browser player confirmed stream ended, finishing"
+                break
+            fi
+            ua="${BROWSER_UA:-$ua}"
+        fi
+
         part="${parts_dir}/part_$(printf '%03d' "$n").mp4"
         ( export MAX_RECORD_DURATION="$remaining"; _record_browser_manifests "$part" "$ua" ) || true
         if is_valid_video "$part" 51200; then
@@ -866,16 +900,18 @@ _record_k_continuous() {
             rm -f "$part"; (( ++fails ))
         fi
         (( ++n ))
+        [[ "${CUSTOM_DURATION_MODE:-false}" == "true" ]] && break
         remaining=$(( deadline - $(date +%s) ))
         (( remaining < 20 )) && break
-        (( fails >= 3 )) && { log_warn "  Method K: 3 empty reconnects in a row, stopping"; break; }
-        if ! is_stream_still_live "$vid" && ! is_stream_still_live "$vid"; then
-            log_info "  Method K: stream no longer live, finishing"
-            break
+        (( fails >= 6 )) && { log_warn "  Method K: 6 empty reconnects in a row, stopping"; break; }
+        if ! is_stream_still_live "$vid" && ! _chat_is_actively_growing "" "" "${LIVE_CHAT_PID:-}"; then
+            # Do not trust a single HTTP/WARP negative: verify via browser session on reconnect.
+            log_info "  Method K: HTTP liveness inconclusive, probing fresh browser session before stopping..."
+        else
+            log_info "  Method K: stream dropped, reconnecting with a fresh browser manifest..."
         fi
-        log_info "  Method K: stream dropped, reconnecting with a fresh browser manifest..."
-        # Force a brand-new browser capture: the cached manifest is the one that just died.
-        BROWSER_SESSION_MAX_AGE=0 browser_mint_session "$video_url" >/dev/null 2>&1 || (( ++fails ))
+        need_remint=true
+        (( fails > 0 )) && sleep 5
     done
     (( ${#parts[@]} == 0 )) && { rm -rf "$parts_dir"; return 1; }
     if (( ${#parts[@]} == 1 )); then
@@ -883,12 +919,18 @@ _record_k_continuous() {
     else
         local list="${parts_dir}/list.txt"; : > "$list"
         local p; for p in "${parts[@]}"; do printf "file '%s'\n" "$p" >> "$list"; done
-        if ! ffmpeg -y -nostdin -loglevel error -f concat -safe 0 -i "$list" -c copy \
+        if ffmpeg -y -nostdin -loglevel error -f concat -safe 0 -i "$list" -c copy \
                 -movflags +faststart "$output_file"; then
+            log_ok "  Method K: stitched ${#parts[@]} parts cleanly (lossless)"
+        elif ffmpeg -y -nostdin -loglevel error -f concat -safe 0 -i "$list" \
+                -c:v libx264 -crf "${REENCODE_CRF:-18}" -preset veryfast \
+                -c:a aac -b:a "${REENCODE_AUDIO_BITRATE:-192k}" \
+                -movflags +faststart "$output_file"; then
+            log_ok "  Method K: stitched ${#parts[@]} parts cleanly (re-encoded)"
+        else
             log_warn "  Method K: concat failed, keeping the longest part"
             mv -f "$(ls -S "${parts[@]}" | head -1)" "$output_file"
         fi
-        log_ok "  Method K: stitched ${#parts[@]} parts into one recording"
     fi
     rm -rf "$parts_dir"
     return 0
@@ -1263,6 +1305,7 @@ record_stream() {
         python3 "${SCRIPT_DIR}/live_chat_recorder.py" "$video_url" \
             --output "$chat_jsonl" ${chat_cookie_args[@]+"${chat_cookie_args[@]}"} >/dev/null 2>"$chat_err" &
         chat_pid=$!
+        LIVE_CHAT_PID="$chat_pid"
         log_info "Live chat recorder started (innertube, PID: $chat_pid)"
     elif [[ -n "$chat_bin" ]]; then
         if [[ "$chat_bin" == "__module__" ]]; then
@@ -1273,13 +1316,14 @@ record_stream() {
                 ${chat_cookie_args[@]+"${chat_cookie_args[@]}"} --message_groups all >/dev/null 2>"$chat_err" &
         fi
         chat_pid=$!
+        LIVE_CHAT_PID="$chat_pid"
         log_info "Chat downloader started (${chat_bin}, PID: $chat_pid)"
     else
         log_warn "No live chat capturer available (live_chat_recorder / chat-downloader), will try yt-dlp replay"
     fi
     
     # ── Recording Loop ───────────────────────────────────────────────────────
-    local max_attempts="${MAX_RECORD_ATTEMPTS:-3}"
+    local max_attempts="${MAX_RECORD_ATTEMPTS:-5}"
     local attempt=1
     local consecutive_failures=0
     local ever_succeeded=false
@@ -1313,17 +1357,23 @@ record_stream() {
                 break
             fi
             
-            # Normal mode: verify the stream genuinely ended (not a micro-drop)
+            # Normal mode: check immediately first so a mid-stream drop resumes fast,
+            # then poll every 30s for up to 240s to verify the stream genuinely ended.
             log_info "Checking if stream is still live..."
             if [[ "$RECORDING_SUCCESS" == "true" ]]; then
-                log_info "Cooling down 600s (10 minutes) to verify stream truly ended..."
+                if is_stream_still_live "$video_id" || _chat_is_actively_growing "$chat_jsonl" "$chat_raw" "${chat_pid:-}"; then
+                    log_warn "Stream is still live right after segment end! Resuming immediately..."
+                    (( ++attempt ))
+                    continue
+                fi
+                log_info "Waiting up to 240s (4 minutes) to verify stream truly ended..."
                 local wait_iters=0
                 local is_ended="true"
-                while (( wait_iters < 10 )); do
-                    sleep 60
+                while (( wait_iters < 8 )); do
+                    sleep 30
                     (( ++wait_iters ))
-                    if is_stream_still_live "$video_id"; then
-                        log_warn "Stream came back online during cooldown! Resuming recording loop..."
+                    if is_stream_still_live "$video_id" || _chat_is_actively_growing "$chat_jsonl" "$chat_raw" "${chat_pid:-}"; then
+                        log_warn "Stream confirmed still live during cooldown! Resuming recording loop..."
                         is_ended="false"
                         break
                     fi
@@ -1334,7 +1384,7 @@ record_stream() {
                 fi
             fi
             
-            if is_stream_still_live "$video_id"; then
+            if is_stream_still_live "$video_id" || _chat_is_actively_growing "$chat_jsonl" "$chat_raw" "${chat_pid:-}"; then
                 log_info "Stream is still live, recording next segment"
                 (( ++attempt ))
                 continue
