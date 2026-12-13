@@ -74,7 +74,7 @@ _browser_json_get() {
     local file="$1" field="$2"
     [[ -s "$file" ]] || return 0
     if command -v jq >/dev/null 2>&1; then
-        jq -r ".${field} // \"\"" "$file" 2>/dev/null || true
+        jq -r --arg f "$field" '.[$f] | if . == null then "" else tostring end' "$file" 2>/dev/null || true
         return 0
     fi
     "${BROWSER_PYTHON:-python3}" - "$file" "$field" <<'PY' 2>/dev/null || true
