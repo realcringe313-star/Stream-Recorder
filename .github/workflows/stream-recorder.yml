@@ -259,6 +259,7 @@ jobs:
         id: disk_check
         run: |
           source scripts/utils.sh
+          echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
           
           log_header "DISK SPACE CHECK"
           
@@ -525,11 +526,26 @@ jobs:
         continue-on-error: true
         run: |
           CUSTOM_DUR="${{ github.event.inputs.custom_duration_minutes }}"
+          now_ep=$(date +%s)
+          job_start="${JOB_START_EPOCH:-$now_ep}"
+          [[ "$job_start" =~ ^[0-9]+$ ]] || job_start="$now_ep"
+          elapsed=$(( now_ep - job_start ))
+          # Keep >= 45m cushion before the 360m job hard-timeout so Post-process,
+          # 6-service uploads, and archive updates always complete before cutoff.
+          safe_budget=$(( 315 * 60 - elapsed ))
+          (( safe_budget < 600 )) && safe_budget=600
+          (( safe_budget > 16200 )) && safe_budget=16200
+
           if [[ -n "$CUSTOM_DUR" && "$CUSTOM_DUR" != "0" ]]; then
-            export MAX_RECORD_DURATION=$(( CUSTOM_DUR * 60 ))
+            req_dur=$(( CUSTOM_DUR * 60 ))
+            (( req_dur > safe_budget )) && req_dur="$safe_budget"
+            export MAX_RECORD_DURATION="$req_dur"
             export CUSTOM_DURATION_MODE=true
             export MAX_RECORD_ATTEMPTS=1
-            echo "Custom duration active: Recording from NOW for $CUSTOM_DUR minutes (no --live-from-start, single attempt)."
+            echo "Custom duration active: Recording from NOW for $CUSTOM_DUR minutes (capped at ${req_dur}s, no --live-from-start, single attempt)."
+          else
+            export MAX_RECORD_DURATION="$safe_budget"
+            echo "Recording wall-clock budget: ${MAX_RECORD_DURATION}s ($(( MAX_RECORD_DURATION / 60 ))m), reserving >=45m for post-process + cloud uploads."
           fi
           bash scripts/record-stream.sh
 
@@ -537,7 +553,37 @@ jobs:
       - name: "Post-process"
         id: process
         if: steps.record.outputs.recording_success == 'true'
+        continue-on-error: true
         run: bash scripts/post-process.sh
+
+      # Emergency fallback: if post-processing failed on a valid raw file, still
+      # push the raw MP4 to clouds so recorded footage is NEVER thrown away.
+      - name: "Emergency raw upload (if post-process failed)"
+        id: emergency_upload
+        if: steps.record.outputs.recording_success == 'true' && steps.process.outcome != 'success'
+        continue-on-error: true
+        run: |
+          source scripts/utils.sh
+          if [[ -n "${RECORDING_RAW_FILE:-}" && -s "${RECORDING_RAW_FILE:-}" ]]; then
+            log_warn "Post-process failed — uploading raw recording as emergency backup: ${RECORDING_RAW_FILE}"
+            export PROCESSED_FILES_LIST="${RECORDING_RAW_FILE}"
+            export PROCESSED_FILES_COUNT="1"
+            set_env "PROCESSED_FILES_LIST" "${RECORDING_RAW_FILE}"
+            set_env "PROCESSED_FILES_COUNT" "1"
+            if [[ -z "${RECORD_SIZE_BYTES:-}" || "${RECORD_SIZE_BYTES:-0}" == "0" ]]; then
+              raw_sz=$(get_file_size "${RECORDING_RAW_FILE}")
+              set_env "RECORD_SIZE_BYTES" "$raw_sz"
+              set_env "RECORD_SIZE_HUMAN" "$(format_size "$raw_sz")"
+              raw_dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "${RECORDING_RAW_FILE}" 2>/dev/null | cut -d. -f1 || echo 0)
+              [[ "$raw_dur" =~ ^[0-9]+$ ]] || raw_dur=0
+              set_env "RECORD_DURATION_SEC" "$raw_dur"
+              set_env "RECORD_DURATION_FMT" "$(format_duration "$raw_dur")"
+            fi
+            bash scripts/upload-clouds.sh
+          else
+            log_error "No raw recording file available for emergency upload"
+            exit 1
+          fi
 
       # ─── 10. UPLOAD TO CLOUDS ───────────────────────────────────────────
       - name: "Upload to clouds"
@@ -548,7 +594,7 @@ jobs:
 
       # ─── 11. SEND COMPLETE NOTIFICATION ─────────────────────────────────
       - name: "✅ Notify on recording complete"
-        if: steps.record.outputs.recording_success == 'true' && steps.process.outcome == 'success'
+        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && steps.upload.outcome != 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome == 'success'))
         run: |
           source scripts/utils.sh
           source scripts/discord-notify.sh
@@ -556,13 +602,13 @@ jobs:
 
       # ─── 12. UPDATE STATISTICS ──────────────────────────────────────────
       - name: "Update statistics"
-        if: steps.record.outputs.recording_success == 'true' && steps.process.outcome == 'success'
+        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && steps.upload.outcome != 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome == 'success'))
         continue-on-error: true
         run: bash scripts/update-stats.sh
 
       # ─── 13. ARCHIVE LINKS ──────────────────────────────────────────────
       - name: "Archive links"
-        if: steps.record.outputs.recording_success == 'true' && steps.process.outcome == 'success'
+        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && steps.upload.outcome != 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome == 'success'))
         continue-on-error: true
         env:
           PASTEBIN_API_KEY: ${{ secrets.PASTEBIN_API_KEY }}
@@ -580,11 +626,9 @@ jobs:
       # (useless, no info about WHY). Now: includes WARP, PoToken, cookie,
       # IP state, plus last 50 lines of per-method failure log.
       - name: "❌ Notify on recording failure"
-        # Only fire when recording was actually ATTEMPTED and failed. When the
-        # recheck aborts (still_live=false), the dedicated "Stream Ended
-        # Mid-Race" step already notifies, firing a second "Recording failed"
-        # here would double-notify and mislabel a skip as a recording failure.
-        if: steps.detect.outputs.is_live == 'true' && steps.recheck.outputs.still_live != 'false' && steps.record.outputs.recording_success != 'true'
+        # Only fire when recording was actually ATTEMPTED and failed (or when
+        # post-processing + emergency backup failed, or ALL cloud uploads failed).
+        if: steps.detect.outputs.is_live == 'true' && steps.recheck.outputs.still_live != 'false' && (steps.record.outputs.recording_success != 'true' || (steps.process.outcome == 'success' && steps.upload.outcome == 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success'))
         run: |
           source scripts/utils.sh
           source scripts/discord-notify.sh
@@ -599,19 +643,20 @@ jobs:
           pot_state="${POT_PROVIDER_READY:-unknown}"
           ip_state="${WARP_IP:-${ORIGINAL_IP:-unknown}}"
           cookie_state="${COOKIE_STATUS:-unknown}"
-          browser_state="${BROWSER_SESSION_OK:-not_run} (${BROWSER_MODE:-cdp}/${BROWSER_ASSIST:-first})"
+          browser_state="${BROWSER_SESSION_OK:-not_run} (${BROWSER_MODE:-cdp}/${BROWSER_ASSIST:-auto})"
+
+          fail_title="Recording failed"
+          if [[ "${RECORDING_SUCCESS:-false}" == "true" ]]; then
+            fail_title="Post-process / cloud upload failed (0 uploads)"
+          fi
 
           # Diagnostic: single-line printf, 5 specifiers = 5 args (aligned).
-          # Fixes: (1) prior 4-spec/5-arg mismatch made printf re-use the format,
-          # duplicating the dump; (2) pot_state was under "Cookies" and cookie_state
-          # under "Last method failures"; (3) \\:\\n escapes rendered as literal
-          # \: and \n text, now bare colons + single-backslash \n.
           detail=$(printf "**Diagnostic dump:**\n\`\`\`\nWARP: %s\nIP: %s\nCookies: %s\nPoToken: %s\nBrowser session: %s\n\`\`\`\n**Last method failures:**\n\`\`\`\n%s\n\`\`\`\nAuto-retry dispatched." "$warp_state" "$ip_state" "$cookie_state" "$pot_state" "$browser_state" "${failures:-no log captured}")
-          notify_recording_failed "Recording failed" "$detail"
+          notify_recording_failed "$fail_title" "$detail"
 
       # ─── 15. AUTO-RETRY ON FAILURE ────────────────────────────────────────
       - name: "Auto-retry on failure"
-        if: steps.detect.outputs.is_live == 'true' && steps.record.outputs.recording_success != 'true'
+        if: steps.detect.outputs.is_live == 'true' && (steps.record.outputs.recording_success != 'true' || (steps.process.outcome == 'success' && steps.upload.outcome == 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success'))
         continue-on-error: true
         run: |
           source scripts/utils.sh

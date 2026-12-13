@@ -159,16 +159,16 @@ update_stats() {
     log_info "  Total GB      : ${total_gb} GB"
     log_info "  Avg Duration  : ${avg_duration}h"
     
-    # ── Update Last Video ID (for duplicate detection) ───────────────────────
-    if [[ -n "${STREAM_VIDEO_ID:-}" ]]; then
-        github_api_write "last_video_id.txt" "$STREAM_VIDEO_ID" "Record last video ID: ${STREAM_VIDEO_ID}" >/dev/null 2>&1 || true
-    fi
-
     # ── Update dashboard feed (data/recordings.json) ───────────────────────
     update_recordings_json || {
         log_error "Recording finished but its archive-index update failed"
         return 1
     }
+
+    # ── Update Last Video ID (only when NOT quarantined as a short fragment) ──
+    if [[ -n "${STREAM_VIDEO_ID:-}" && "${QUARANTINE_DECISION:-allow}" != "quarantine" ]]; then
+        github_api_write "last_video_id.txt" "$STREAM_VIDEO_ID" "Record last video ID: ${STREAM_VIDEO_ID}" >/dev/null 2>&1 || true
+    fi
     
     return 0
 }

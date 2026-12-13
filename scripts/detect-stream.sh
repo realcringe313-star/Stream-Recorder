@@ -184,6 +184,11 @@ detect_method_1_redirect() {
         return 1
     }
     
+    if _is_botwall_text "$page_content"; then
+        DETECT_BOT_WALL="true"
+        log_warn "Method 1: bot wall detected on the watch page"
+    fi
+
     # Check for live indicators (strictly isLiveNow to avoid VOD false positives)
     if ! grep -qE '"isLiveNow"\s*:\s*true' <<< "$page_content"; then
         log_info "Method 1: Video found but NOT currently live"

@@ -1149,13 +1149,46 @@ merge_segments() {
     
     log_warn "Lossless merge failed, trying re-encode merge..."
     
-    # Fallback: re-encode merge
+    # Fallback 1: re-encode merge (fast preset keeps multi-hour merges inside upload window)
     if ffmpeg -y -f concat -safe 0 -i "$concat_file" \
-        -c:v libx264 -crf "${REENCODE_CRF:-18}" -preset "${REENCODE_PRESET:-medium}" \
+        -c:v libx264 -crf "${REENCODE_CRF:-18}" -preset "${REENCODE_PRESET:-veryfast}" \
         -c:a aac -b:a "${REENCODE_AUDIO_BITRATE:-192k}" \
         -movflags +faststart \
         "$output_file" 2>/dev/null; then
         log_ok "Segments merged successfully (re-encoded)"
+        for segment in "${RECORDED_FILES[@]}"; do
+            rm -f "$segment"
+        done
+        rm -f "$concat_file"
+        return 0
+    fi
+
+    # Fallback 2: filter_complex scale/pad + audio resample for mixed-resolution parts
+    log_warn "Demuxer concat failed (likely resolution/codec change), normalizing via filter_complex..."
+    local target_res target_w target_h
+    target_res=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "${RECORDED_FILES[0]}" 2>/dev/null || echo "1920x1080")
+    target_w="${target_res%%x*}"; target_h="${target_res##*x}"
+    [[ "$target_w" =~ ^[0-9]+$ && "$target_w" -gt 0 ]] || target_w=1920
+    [[ "$target_h" =~ ^[0-9]+$ && "$target_h" -gt 0 ]] || target_h=1080
+
+    local -a fc_inputs=()
+    local fc_filter="" fc_pairs="" idx=0
+    for segment in "${RECORDED_FILES[@]}"; do
+        fc_inputs+=(-i "$segment")
+        fc_filter+="[${idx}:v]scale=${target_w}:${target_h}:force_original_aspect_ratio=decrease,pad=${target_w}:${target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v${idx}];"
+        fc_filter+="[${idx}:a]aresample=async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo[a${idx}];"
+        fc_pairs+="[v${idx}][a${idx}]"
+        (( ++idx ))
+    done
+    fc_filter+="${fc_pairs}concat=n=${#RECORDED_FILES[@]}:v=1:a=1[outv][outa]"
+
+    if ffmpeg -y "${fc_inputs[@]}" -filter_complex "$fc_filter" \
+        -map "[outv]" -map "[outa]" \
+        -c:v libx264 -crf "${REENCODE_CRF:-18}" -preset "${REENCODE_PRESET:-veryfast}" \
+        -c:a aac -b:a "${REENCODE_AUDIO_BITRATE:-192k}" \
+        -movflags +faststart \
+        "$output_file" 2>/dev/null; then
+        log_ok "Segments merged successfully (normalized filter_complex)"
         for segment in "${RECORDED_FILES[@]}"; do
             rm -f "$segment"
         done
