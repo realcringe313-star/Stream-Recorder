@@ -195,6 +195,31 @@ else
 fi
 export BROWSER_ASSIST=auto
 
+# ── TEST 7: COOKIES_FIRST=true puts A,B at the head ahead of D..K ───────────
+reset_work
+export COOKIES_FIRST=true
+export MOCK_SUCCEED_TOOL=none
+OUT=$(attempt_recording "https://youtu.be/TEST" 1 2>&1)
+EXPECTED_COOKIES_FIRST="A: Cookies+web_creator (bonus)
+B: Cookies+tv_embedded (bonus)
+D: Android VR (cookieless 1080p)
+C: mediaconnect (cookieless 1080p)
+G: Plain yt-dlp (default)
+E: Mobile Web
+J: ffmpeg HLS direct (independent path)
+H: ytarchive (cookieless, purpose-built for live)
+I: streamlink hardened (cookieless, independent codebase)
+F: Streamlink (HLS, default flags)
+K: Real browser session (SeleniumBase cdp)"
+GOT_CF="$(trying_lines "$OUT")"
+if [[ "$GOT_CF" == "$EXPECTED_COOKIES_FIRST" ]]; then
+    ok "COOKIES_FIRST=true: A,B run first followed by D,C,G,E,J,H,I,F,K"
+else
+    bad "COOKIES_FIRST=true cascade order wrong"
+    diff <(echo "$EXPECTED_COOKIES_FIRST") <(echo "$GOT_CF") | head -10
+fi
+export COOKIES_FIRST=false
+
 # ── TEST 6: the winning method is reported (Discord "Recorded via") ────────
 # The ARCHIVED card used to hide HOW a recording was captured (2026-10-30).
 # attempt_recording() must publish the winner as it returns, and Method K must

@@ -1060,12 +1060,17 @@ attempt_recording() {
         *) methods+=("$k_row") ;;
     esac
 
-    # Cookie methods stay LAST: they only run after everything cookieless has
-    # failed, and after Method K has had a chance to replace a stale jar.
-    methods+=(
+    # Cookie methods run LAST by default (COOKIES_FIRST=false) after cookieless
+    # and Method K, OR FIRST (COOKIES_FIRST=true) ahead of every other method.
+    local -a cookie_rows=(
         "record_method_a|A: Cookies+web_creator (bonus)"
         "record_method_b|B: Cookies+tv_embedded (bonus)"
     )
+    if [[ "${COOKIES_FIRST:-false}" == "true" ]]; then
+        methods=("${cookie_rows[@]}" ${methods[@]+"${methods[@]}"})
+    else
+        methods+=("${cookie_rows[@]}")
+    fi
     local row fn label
     for row in "${methods[@]}"; do
         fn="${row%%|*}"

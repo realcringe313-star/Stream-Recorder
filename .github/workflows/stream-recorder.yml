@@ -104,9 +104,9 @@ env:
   # To enable the explicit account-cookie LAST RESORT for restricted streams,
   # set repository variable PUBLIC_STREAM_ONLY=false and supply YOUTUBE_COOKIES.
   PUBLIC_STREAM_ONLY: ${{ vars.PUBLIC_STREAM_ONLY || 'true' }}
-  # Fast cookieless --live-from-start adapters (D/C/G/E/J/H/I/F) run first so
-  # streams already in progress are captured from 00:00; Method K (Pure CDP)
-  # catches bot-walled runs automatically right after.
+  # Cookie-based --live-from-start methods (A/B) try #1 when enabled, then
+  # cookieless rewind methods (D/C/G/E/J/H/I/F), then Method K (Pure CDP).
+  COOKIES_FIRST: ${{ vars.COOKIES_FIRST || 'true' }}
   BROWSER_MODE: ${{ vars.BROWSER_MODE || 'cdp' }}
   BROWSER_ASSIST: ${{ vars.BROWSER_ASSIST || 'auto' }}
   BROWSER_SESSION_TIMEOUT: "240"
