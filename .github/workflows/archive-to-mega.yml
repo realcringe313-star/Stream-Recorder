@@ -1,8 +1,9 @@
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║   Archive.org → MEGA Migration                                               ║
-# ║  Downloads your entire Archive.org collection and re-uploads to MEGA.        ║
-# ║  Uses a CUSTOM MEGA account (not the round-robin auto-generated ones).       ║
-# ║  You can specify any MEGA account credentials per run.                       ║
+# ║  Downloads your Archive.org collection and uploads every video into ONE      ║
+# ║  folder on a dedicated MEGA account, then exports a single folder link.      ║
+# ║  Reads credentials from secrets ARCHIVE_MEGA_EMAIL / ARCHIVE_MEGA_PASSWORD   ║
+# ║  (never prints passwords in public workflow logs or Discord embeds).         ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
 name: "Archive → MEGA migration"
@@ -10,31 +11,30 @@ name: "Archive → MEGA migration"
 on:
   workflow_dispatch:
     inputs:
-      mega_email:
-        description: "MEGA account email to upload to"
-        required: true
-        type: string
-      mega_password:
-        description: "MEGA account password"
-        required: true
-        type: string
       archive_query:
-        description: "Archive.org search query (e.g. 'identifier:tml-*' or 'identifier:pmb-*')"
+        description: "Archive.org search query (e.g. 'identifier:tml-2026-*')"
         required: false
         default: "identifier:tml-2026-*"
         type: string
       mega_folder:
-        description: "MEGA folder to upload to (e.g. /Root/Archive)"
+        description: "MEGA folder to upload to (e.g. /The_Muslim_Lantern_Collection)"
         required: false
-        default: "/Root/Archive"
+        default: "/The_Muslim_Lantern_Collection"
         type: string
       max_items:
         description: "Max items to process (0 = all)"
         required: false
         default: "0"
         type: string
+      export_folder_link:
+        description: "Export a public share link for the whole MEGA folder"
+        required: false
+        default: true
+        type: boolean
 
 env:
+  ARCHIVE_MEGA_EMAIL: ${{ secrets.ARCHIVE_MEGA_EMAIL }}
+  ARCHIVE_MEGA_PASSWORD: ${{ secrets.ARCHIVE_MEGA_PASSWORD }}
   ARCHIVE_ACCESS_KEY: ${{ secrets.ARCHIVE_ACCESS_KEY }}
   ARCHIVE_SECRET_KEY: ${{ secrets.ARCHIVE_SECRET_KEY }}
   DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -52,94 +52,143 @@ jobs:
       - name: "Checkout"
         uses: actions/checkout@v7
 
-      - name: "Install tools"
+      - name: "Install tools (MEGAcmd + aria2)"
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq curl jq megatools aria2 python3
-          echo "✅ Tools installed"
-
-      - name: "Setup MEGA account"
-        run: |
-          M_EMAIL="${{ github.event.inputs.mega_email }}"
-          M_PASS="${{ github.event.inputs.mega_password }}"
-          FOLDER="${{ github.event.inputs.mega_folder }}"
-
-          echo "[Login]" > /tmp/.megarc
-          echo "Username = ${M_EMAIL}" >> /tmp/.megarc
-          echo "Password = ${M_PASS}" >> /tmp/.megarc
-          chmod 600 /tmp/.megarc
-
-          echo "Testing MEGA login..."
-          if megals --config /tmp/.megarc /Root/ 2>/dev/null; then
-            echo "✅ MEGA login OK: ${M_EMAIL}"
+          sudo apt-get install -y -qq curl jq aria2 python3
+          bash scripts/install-megatools.sh
+          if command -v mega-put >/dev/null 2>&1; then
+            echo "✅ Using official MEGAcmd: $(mega-version 2>/dev/null | head -1 || echo ready)"
+          elif command -v megaput >/dev/null 2>&1; then
+            echo "✅ Using megatools fallback: $(megatools --version 2>/dev/null | head -1 || echo ready)"
           else
-            echo "❌ MEGA login failed for ${M_EMAIL}"
+            echo "❌ Neither MEGAcmd nor megatools is available"
             exit 1
           fi
 
-          # Create destination folder if needed
-          if [[ "$FOLDER" != "/Root/" ]] && [[ "$FOLDER" != "/Root" ]]; then
-            megamkdir --config /tmp/.megarc "$FOLDER" 2>/dev/null || true
-            echo "Folder ready: $FOLDER"
+      - name: "Login to dedicated MEGA account"
+        id: mega_login
+        run: |
+          if [[ -z "${ARCHIVE_MEGA_EMAIL:-}" || -z "${ARCHIVE_MEGA_PASSWORD:-}" ]]; then
+            echo "❌ Missing ARCHIVE_MEGA_EMAIL or ARCHIVE_MEGA_PASSWORD secrets"
+            exit 1
           fi
 
-          # Check storage
-          megadf --config /tmp/.megarc 2>/dev/null || true
+          FOLDER="${{ github.event.inputs.mega_folder }}"
+          FOLDER="${FOLDER:-/The_Muslim_Lantern_Collection}"
+          # Strip legacy /Root prefix for MEGAcmd (MEGAcmd paths start at /)
+          CMD_FOLDER="${FOLDER#/Root}"
+          [[ -z "$CMD_FOLDER" ]] && CMD_FOLDER="/"
+          [[ "$CMD_FOLDER" != /* ]] && CMD_FOLDER="/${CMD_FOLDER}"
+
+          ROOT_FOLDER="/Root${CMD_FOLDER}"
+          [[ "$CMD_FOLDER" == "/" ]] && ROOT_FOLDER="/Root"
+
+          if command -v mega-login >/dev/null 2>&1; then
+            echo "MODE=megacmd" >> "$GITHUB_ENV"
+            mega-logout >/dev/null 2>&1 || true
+            if ! mega-login "$ARCHIVE_MEGA_EMAIL" "$ARCHIVE_MEGA_PASSWORD" >/dev/null 2>&1; then
+              echo "❌ MEGAcmd login failed (check ARCHIVE_MEGA_EMAIL / ARCHIVE_MEGA_PASSWORD)"
+              exit 1
+            fi
+            echo "✅ MEGAcmd login OK"
+            if [[ "$CMD_FOLDER" != "/" ]]; then
+              mega-mkdir -p "$CMD_FOLDER" >/dev/null 2>&1 || true
+            fi
+            echo "Folder ready: $CMD_FOLDER"
+            mega-df -h || true
+          else
+            echo "MODE=megatools" >> "$GITHUB_ENV"
+            {
+              echo "[Login]"
+              echo "Username = ${ARCHIVE_MEGA_EMAIL}"
+              echo "Password = ${ARCHIVE_MEGA_PASSWORD}"
+            } > /tmp/.megarc
+            chmod 600 /tmp/.megarc
+            if ! megals --config /tmp/.megarc /Root/ >/dev/null 2>&1; then
+              echo "❌ megatools login failed"
+              exit 1
+            fi
+            echo "✅ megatools login OK"
+            if [[ "$ROOT_FOLDER" != "/Root" ]]; then
+              megamkdir --config /tmp/.megarc "$ROOT_FOLDER" >/dev/null 2>&1 || true
+            fi
+            echo "Folder ready: $ROOT_FOLDER"
+            megadf --config /tmp/.megarc -h || true
+          fi
+
+          echo "CMD_FOLDER=${CMD_FOLDER}" >> "$GITHUB_ENV"
+          echo "ROOT_FOLDER=${ROOT_FOLDER}" >> "$GITHUB_ENV"
 
       - name: "Download from Archive.org & upload to MEGA"
         id: migrate
         run: |
           QUERY="${{ github.event.inputs.archive_query }}"
-          export ARCHIVE_QUERY="$QUERY"
-          FOLDER="${{ github.event.inputs.mega_folder }}"
+          QUERY="${QUERY:-identifier:tml-2026-*}"
           MAX_ITEMS="${{ github.event.inputs.max_items }}"
+          MAX_ITEMS="${MAX_ITEMS:-0}"
           [[ "$MAX_ITEMS" == "0" ]] && MAX_ITEMS=9999
 
           echo "═══════════════════════════════════════"
-          echo "Archive.org → MEGA Migration"
-          echo "  Query: $QUERY"
-          echo "  MEGA folder: $FOLDER"
-          echo "  Max items: $MAX_ITEMS"
+          echo "Archive.org → MEGA Collection Migration"
+          echo "  Query:       $QUERY"
+          echo "  MEGA folder: $CMD_FOLDER"
+          echo "  Mode:        $MODE"
+          echo "  Max items:   $MAX_ITEMS"
           echo "═══════════════════════════════════════"
 
-          # Search Archive.org for items (use --data-urlencode to let curl handle encoding)
-          echo "Searching Archive.org..."
-          RESULTS=$(curl -s -G "https://archive.org/advancedsearch.php" \
+          RESULTS=$(curl -fsSL -G "https://archive.org/advancedsearch.php" \
             --data-urlencode "q=${QUERY}" \
             --data-urlencode "fl[]=identifier" \
             --data-urlencode "fl[]=title" \
+            --data-urlencode "fl[]=publicdate" \
+            --data-urlencode "sort[]=publicdate asc" \
             --data-urlencode "rows=${MAX_ITEMS}" \
-            --data-urlencode "output=json" \
-            2>/dev/null)
+            --data-urlencode "output=json")
 
-          echo "  Raw result count: $(echo "$RESULTS" | python3 -c "import sys,json; print(json.load(sys.stdin).get('response',{}).get('numFound',0))" 2>/dev/null || echo 'unknown')"
-          IDENTIFIERS=$(echo "$RESULTS" | python3 -c "
+          IDENTIFIERS=$(printf '%s' "$RESULTS" | python3 -c "
           import sys, json
           data = json.load(sys.stdin)
           docs = data.get('response', {}).get('docs', [])
           for d in docs:
               ident = d.get('identifier', '')
-              title = d.get('title', 'Unknown')
+              title = (d.get('title') or 'Unknown').replace('|', '-')
               if ident:
                   print(f'{ident}|{title}')
-          " 2>/dev/null || true)
+          ")
 
           if [[ -z "$IDENTIFIERS" ]]; then
             echo "⚠️ No items found for query: $QUERY"
-            echo "total=0" >> $GITHUB_OUTPUT
-            echo "success=0" >> $GITHUB_OUTPUT
-            echo "failed=0" >> $GITHUB_OUTPUT
+            {
+              echo "total=0"
+              echo "success=0"
+              echo "existing=0"
+              echo "failed=0"
+              echo "skipped=0"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          TOTAL=$(echo "$IDENTIFIERS" | wc -l)
-          echo "Found $TOTAL items to migrate"
+          # Cache existing remote filenames so re-runs resume cleanly
+          EXISTING_LIST="/tmp/mega_existing.txt"
+          : > "$EXISTING_LIST"
+          if [[ "$MODE" == "megacmd" ]]; then
+            mega-ls "$CMD_FOLDER" 2>/dev/null > "$EXISTING_LIST" || true
+          else
+            megals --config /tmp/.megarc "$ROOT_FOLDER" 2>/dev/null | sed 's#.*/##' > "$EXISTING_LIST" || true
+          fi
+
+          TOTAL=$(echo "$IDENTIFIERS" | wc -l | tr -d ' ')
+          echo "Found $TOTAL Archive.org items to migrate"
           echo ""
 
           SUCCESS=0
+          EXISTING=0
           FAILED=0
           SKIPPED=0
           COUNT=0
+
+          mkdir -p /tmp/transfer
 
           while IFS='|' read -r identifier title; do
             [[ -z "$identifier" ]] && continue
@@ -147,21 +196,20 @@ jobs:
 
             echo "──────────────────────────────────────"
             echo "[$COUNT/$TOTAL] $identifier"
-            echo "  Title: $title"
 
-            # Get list of files in this item
-            FILES_JSON=$(curl -s "https://archive.org/metadata/$identifier/files" 2>/dev/null)
-            FILES=$(echo "$FILES_JSON" | python3 -c "
-          import sys, json
+            FILES_JSON=$(curl -fsSL --max-time 30 "https://archive.org/metadata/${identifier}/files" 2>/dev/null || echo '{}')
+            FILES=$(printf '%s' "$FILES_JSON" | python3 -c "
+          import sys, json, urllib.parse
           data = json.load(sys.stdin)
           files = data.get('result', [])
           for f in files:
               name = f.get('name', '')
-              fmt = f.get('format', '')
-              size = f.get('size', '0')
-              # Only get video files (mp4, mkv, etc.), skip metadata/thumbs
-              if name.endswith(('.mp4', '.mkv', '.webm', '.avi', '.mov', '.ts')):
-                  print(f'{name}|{size}')
+              size = str(f.get('size', '0'))
+              if not size.isdigit():
+                  size = '0'
+              if name.lower().endswith(('.mp4', '.mkv', '.webm', '.avi', '.mov', '.ts')):
+                  enc = urllib.parse.quote(name, safe='/')
+                  print(f'{name}|{enc}|{size}')
           " 2>/dev/null || true)
 
             if [[ -z "$FILES" ]]; then
@@ -170,82 +218,143 @@ jobs:
               continue
             fi
 
-            while IFS='|' read -r filename filesize; do
+            while IFS='|' read -r filename enc_name filesize; do
               [[ -z "$filename" ]] && continue
+              SAFE_BASE=$(basename "$filename")
+              UNIQUE_NAME="${identifier}_${SAFE_BASE}"
 
-              SIZE_MB=$((filesize / 1024 / 1024))
-              echo "   Downloading: $filename ($SIZE_MB MB)"
+              if grep -Fxq "$UNIQUE_NAME" "$EXISTING_LIST" 2>/dev/null; then
+                echo "  ⏭️ Already in MEGA: $UNIQUE_NAME"
+                EXISTING=$((EXISTING + 1))
+                continue
+              fi
 
-              DOWNLOAD_URL="https://archive.org/download/${identifier}/${filename}"
-              LOCAL_FILE="/tmp/transfer/${filename}"
-              mkdir -p /tmp/transfer
+              SIZE_MB=$(( filesize / 1024 / 1024 ))
+              echo "  Downloading: $SAFE_BASE (${SIZE_MB} MB)"
+              DOWNLOAD_URL="https://archive.org/download/${identifier}/${enc_name}"
+              LOCAL_FILE="/tmp/transfer/${SAFE_BASE}"
+              UPLOAD_FILE="/tmp/transfer/${UNIQUE_NAME}"
+              rm -f "$LOCAL_FILE" "$UPLOAD_FILE"
 
-              # Download with aria2
-              aria2c -x 16 -s 16 -k 1M \
-                --max-tries=3 \
-                --dir=/tmp/transfer \
-                --out="$filename" \
-                --console-log-level=warn \
-                "$DOWNLOAD_URL" 2>&1 || {
-                  echo "  ❌ Download failed"
-                  FAILED=$((FAILED + 1))
-                  continue
-                }
+              dl_ok=false
+              if aria2c -x 8 -s 8 -k 1M --max-tries=5 --retry-wait=3 \
+                --dir=/tmp/transfer --out="$SAFE_BASE" --console-log-level=warn \
+                "$DOWNLOAD_URL" 2>&1; then
+                [[ -s "$LOCAL_FILE" ]] && dl_ok=true
+              fi
+              if [[ "$dl_ok" != "true" ]]; then
+                echo "  ⚠️ aria2c failed, trying curl..."
+                if curl -fL --retry 3 --max-time 600 -o "$LOCAL_FILE" "$DOWNLOAD_URL"; then
+                  [[ -s "$LOCAL_FILE" ]] && dl_ok=true
+                fi
+              fi
 
-              if [[ ! -f "$LOCAL_FILE" ]]; then
-                echo "  ❌ File not found after download"
+              if [[ "$dl_ok" != "true" ]]; then
+                echo "  ❌ Download failed: $identifier"
+                rm -f "$LOCAL_FILE" "$UPLOAD_FILE"
                 FAILED=$((FAILED + 1))
                 continue
               fi
 
-              # Make filename unique by prepending identifier (avoids "File already exists" error)
-              UNIQUE_NAME="${identifier}_${filename}"
-              UPLOAD_FILE="/tmp/transfer/${UNIQUE_NAME}"
-              mv "$LOCAL_FILE" "$UPLOAD_FILE" 2>/dev/null || UPLOAD_FILE="$LOCAL_FILE"
+              mv -f "$LOCAL_FILE" "$UPLOAD_FILE"
+              echo "  Uploading to MEGA: ${CMD_FOLDER}/${UNIQUE_NAME}"
 
-              # Upload to MEGA
-              echo "   Uploading to MEGA: $FOLDER/$UNIQUE_NAME"
-              if megaput --config /tmp/.megarc --no-ask-password --path "$FOLDER/" "$UPLOAD_FILE" 2>&1; then
+              up_ok=false
+              for try in 1 2 3; do
+                if [[ "$MODE" == "megacmd" ]]; then
+                  if mega-put -c "$UPLOAD_FILE" "$CMD_FOLDER/" 2>&1; then
+                    up_ok=true
+                    break
+                  fi
+                else
+                  if megaput --config /tmp/.megarc --no-ask-password --no-progress \
+                    --path "${ROOT_FOLDER}/" "$UPLOAD_FILE" 2>&1; then
+                    up_ok=true
+                    break
+                  fi
+                fi
+                echo "  ⚠️ Upload attempt ${try}/3 failed, retrying in $((try * 5))s..."
+                sleep $((try * 5))
+              done
+
+              # Always delete the renamed file so disk space never fills up!
+              rm -f "$LOCAL_FILE" "$UPLOAD_FILE"
+
+              if [[ "$up_ok" == "true" ]]; then
                 echo "  ✅ Uploaded: $UNIQUE_NAME"
+                echo "$UNIQUE_NAME" >> "$EXISTING_LIST"
                 SUCCESS=$((SUCCESS + 1))
               else
-                echo "  ⚠️ Retrying without rename..."
-                if megaput --config /tmp/.megarc --no-ask-password --path "$FOLDER/" "$UPLOAD_FILE" 2>&1; then
-                  echo "  ✅ Uploaded on retry"
-                  SUCCESS=$((SUCCESS + 1))
-                else
-                  echo "  ❌ MEGA upload failed"
-                  FAILED=$((FAILED + 1))
-                fi
+                echo "  ❌ MEGA upload failed: $UNIQUE_NAME"
+                FAILED=$((FAILED + 1))
               fi
-
-              # Cleanup to save disk space
-              rm -f "$LOCAL_FILE"
-
             done <<< "$FILES"
 
-            echo ""
-            sleep 2
-
+            sleep 1
           done <<< "$IDENTIFIERS"
 
+          # Export single public shareable folder link
+          FOLDER_LINK=""
+          if [[ "${{ github.event.inputs.export_folder_link }}" != "false" ]]; then
+            echo "Exporting public MEGA folder link..."
+            if [[ "$MODE" == "megacmd" ]]; then
+              FOLDER_LINK=$(mega-export -a -f "$CMD_FOLDER" 2>&1 | grep -oE 'https://mega\.nz/folder/[^[:space:]]+' | head -1 || true)
+              if [[ -z "$FOLDER_LINK" ]]; then
+                FOLDER_LINK=$(mega-export "$CMD_FOLDER" 2>&1 | grep -oE 'https://mega\.nz/folder/[^[:space:]]+' | head -1 || true)
+              fi
+            else
+              FOLDER_LINK=$(megatools export --config /tmp/.megarc "$ROOT_FOLDER" 2>&1 | grep -oE 'https://mega\.nz/folder/[^[:space:]]+' | head -1 || true)
+            fi
+            if [[ -n "$FOLDER_LINK" ]]; then
+              echo "✅ Public collection folder link: $FOLDER_LINK"
+            else
+              echo "⚠️ Could not export public folder link (files are still saved inside the account)"
+            fi
+          fi
+
+          if [[ "$MODE" == "megacmd" ]]; then
+            mega-df -h || true
+          else
+            megadf --config /tmp/.megarc -h || true
+          fi
+
           echo "═══════════════════════════════════════"
-          echo "Migration Complete"
-          echo "  ✅ Uploaded: $SUCCESS files"
-          echo "  ❌ Failed:   $FAILED files"
-          echo "  ⏭️ Skipped:  $SKIPPED items (no video)"
-          echo "   Total:    $TOTAL items processed"
+          echo "Migration Summary"
+          echo "  ✅ Uploaded: $SUCCESS"
+          echo "  ⏭️ Existing: $EXISTING"
+          echo "  ❌ Failed:   $FAILED"
+          echo "  ⚠️ Skipped:  $SKIPPED"
+          echo "  📦 Total:    $TOTAL items"
+          [[ -n "$FOLDER_LINK" ]] && echo "  🔗 Link:     $FOLDER_LINK"
           echo "═══════════════════════════════════════"
 
-          echo "total=$TOTAL" >> $GITHUB_OUTPUT
-          echo "success=$SUCCESS" >> $GITHUB_OUTPUT
-          echo "failed=$FAILED" >> $GITHUB_OUTPUT
-          echo "skipped=$SKIPPED" >> $GITHUB_OUTPUT
+          {
+            echo "total=$TOTAL"
+            echo "success=$SUCCESS"
+            echo "existing=$EXISTING"
+            echo "failed=$FAILED"
+            echo "skipped=$SKIPPED"
+            echo "folder_link=$FOLDER_LINK"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Archive.org → MEGA Collection Migration"
+            echo "- **Folder:** \`$CMD_FOLDER\`"
+            echo "- **Uploaded:** $SUCCESS | **Existing:** $EXISTING | **Failed:** $FAILED | **Skipped:** $SKIPPED"
+            [[ -n "$FOLDER_LINK" ]] && echo "- **Collection link:** $FOLDER_LINK"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if (( FAILED > 0 )); then
+            exit 1
+          fi
 
       - name: "Cleanup"
         if: always()
         run: |
-          rm -f /tmp/.megarc
+          if [[ "${MODE:-}" == "megacmd" ]]; then
+            mega-logout >/dev/null 2>&1 || true
+          fi
+          rm -f /tmp/.megarc /tmp/mega_existing.txt
           rm -rf /tmp/transfer
 
       - name: "Send Discord report"
@@ -256,40 +365,45 @@ jobs:
 
           TOTAL="${{ steps.migrate.outputs.total }}"
           SUCCESS="${{ steps.migrate.outputs.success }}"
+          EXISTING="${{ steps.migrate.outputs.existing }}"
           FAILED="${{ steps.migrate.outputs.failed }}"
           SKIPPED="${{ steps.migrate.outputs.skipped }}"
-          M_EMAIL="${{ github.event.inputs.mega_email }}"
-          FOLDER="${{ github.event.inputs.mega_folder }}"
+          FOLDER_LINK="${{ steps.migrate.outputs.folder_link }}"
+          FOLDER="${CMD_FOLDER:-/The_Muslim_Lantern_Collection}"
           TIMESTAMP=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 
           COLOR=5763757
-          [[ "$FAILED" -gt 0 ]] 2>/dev/null && COLOR=16744448
+          [[ "${FAILED:-0}" -gt 0 ]] 2>/dev/null && COLOR=16744448
+
+          LINK_LINE=""
+          [[ -n "$FOLDER_LINK" ]] && LINK_LINE=$'\n\n'"🔗 **Collection Link:** ${FOLDER_LINK}"
 
           PAYLOAD=$(jq -n \
             --arg username "${BOT_USERNAME:-☪️ The Muslim Lantern}" \
             --arg avatar "${AVATAR_URL:-}" \
-            --arg email "$M_EMAIL" \
             --arg folder "$FOLDER" \
             --arg total "${TOTAL:-0}" \
             --arg success "${SUCCESS:-0}" \
+            --arg existing "${EXISTING:-0}" \
             --arg failed "${FAILED:-0}" \
             --arg skipped "${SKIPPED:-0}" \
+            --arg linkline "$LINK_LINE" \
             --arg timestamp "$TIMESTAMP" \
             --argjson color "$COLOR" \
             '{
               username: $username,
               avatar_url: $avatar,
               embeds: [{
-                title: "Archive → MEGA Migration Complete",
+                title: "Archive → MEGA Collection Migration Complete",
                 description: (
-                  "> Migrated Archive.org collection to MEGA.\n\n" +
-                  "** MEGA Account:** `" + $email + "`\n" +
-                  "** Folder:** `" + $folder + "`\n\n" +
+                  "> Migrated Archive.org collection into one MEGA folder.\n\n" +
+                  "**Folder:** `" + $folder + "`\n\n" +
                   "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n" +
                   "✅ **Uploaded:** " + $success + " files\n" +
+                  "⏭️ **Already existed:** " + $existing + " files\n" +
                   "❌ **Failed:** " + $failed + " files\n" +
-                  "⏭️ **Skipped:** " + $skipped + " items\n" +
-                  "**Total:** " + $total + " items processed"
+                  "⚠️ **Skipped:** " + $skipped + " items\n" +
+                  "📦 **Total items:** " + $total + $linkline
                 ),
                 color: $color,
                 footer: { text: "Archive → MEGA migration" },
