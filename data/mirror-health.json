@@ -1,13 +1,35 @@
 {
-  "updated_at": "2026-12-19T21:22:11Z",
+  "updated_at": "2026-12-20T05:03:50Z",
   "summary": {
-    "total": 28,
-    "healthy": 28,
+    "total": 29,
+    "healthy": 29,
     "degraded": 0,
     "dead_links": 25,
     "unverifiable_links": 0
   },
   "recordings": [
+    {
+      "video_id": "kwqD3_vhcq4",
+      "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-12-20",
+      "alive": 6,
+      "dead": 0,
+      "unverifiable": 0,
+      "healthy": true,
+      "permanent_ok": true,
+      "fast_ok": true,
+      "mirrors": {
+        "archive": "alive",
+        "gofile": "alive",
+        "pixeldrain": "alive",
+        "mega": "alive",
+        "github": null,
+        "st0807": "alive",
+        "vikingfile": "alive",
+        "telegram": "alive",
+        "youtube": "dead",
+        "archive_direct": "alive"
+      }
+    },
     {
       "video_id": "A7CugxL9mzk",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-12-12",
