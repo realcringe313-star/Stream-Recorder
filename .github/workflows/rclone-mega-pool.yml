@@ -1,0 +1,288 @@
+# ╔══════════════════════════════════════════════════════════════════════════════╗
+# ║   RCLONE MEGA POOL — Multi-Account Fill-in-Order Archive Backup              ║
+# ║  Automatically builds a unified rclone union remote (`mega_pool:`) across    ║
+# ║  multiple MEGA accounts (MEGA_ACCOUNTS_JSON secret or repo accounts.csv).    ║
+# ║  Fills mega1 → mega2 → mega3 automatically as each 20 GB account fills up,   ║
+# ║  skips videos already stored in ANY account, and exports each folder link.   ║
+# ╚══════════════════════════════════════════════════════════════════════════════╝
+
+name: "Rclone MEGA pool"
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive_query:
+        description: "Archive.org query to sync into the MEGA pool"
+        required: false
+        default: "identifier:tml-2026-*"
+        type: string
+      mega_folder:
+        description: "Folder name on each MEGA account"
+        required: false
+        default: "The_Muslim_Lantern_Collection"
+        type: string
+      min_free_mb:
+        description: "Keep at least this many MiB free per account before spilling to the next"
+        required: false
+        default: "512"
+        type: string
+      max_accounts:
+        description: "Max accounts to include in pool (0 = all)"
+        required: false
+        default: "0"
+        type: string
+      dry_run:
+        description: "Only check pool status & list missing videos (no uploads)"
+        required: false
+        default: false
+        type: boolean
+  workflow_run:
+    workflows: ["Stream Recorder"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+env:
+  MEGA_ACCOUNTS_JSON: ${{ secrets.MEGA_ACCOUNTS_JSON }}
+  DISCORD_WEBHOOK_REPORTS: ${{ secrets.DISCORD_WEBHOOK_REPORTS }}
+  DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+  AVATAR_URL: ${{ secrets.AVATAR_URL }}
+  RCLONE_CONF: /tmp/rclone_mega_pool.conf
+  RCLONE_UNION: mega_pool
+  TZ: Asia/Karachi
+
+jobs:
+  sync-pool:
+    name: "Sync Archive → Rclone MEGA Pool"
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && vars.RCLONE_MEGA_POOL_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v7
+
+      - name: "Install rclone & tools"
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl jq aria2 python3 unzip
+          if ! command -v rclone >/dev/null 2>&1; then
+            curl -fsSL https://rclone.org/install.sh | sudo bash
+          fi
+          rclone version | head -1
+
+      - name: "Build temporary rclone union config"
+        id: build_cfg
+        run: |
+          FOLDER="${{ github.event.inputs.mega_folder }}"
+          FOLDER="${FOLDER:-The_Muslim_Lantern_Collection}"
+          MAX_ACC="${{ github.event.inputs.max_accounts }}"
+          MAX_ACC="${MAX_ACC:-0}"
+          MIN_FREE="${{ github.event.inputs.min_free_mb }}"
+          MIN_FREE="${MIN_FREE:-512}"
+
+          if ! [[ "$MAX_ACC" =~ ^[0-9]+$ ]]; then MAX_ACC=0; fi
+          if ! [[ "$MIN_FREE" =~ ^[0-9]+$ ]]; then MIN_FREE=512; fi
+
+          echo "RCLONE_MEGA_FOLDER=${FOLDER}" >> "$GITHUB_ENV"
+          echo "RCLONE_MEGA_MIN_FREE_MB=${MIN_FREE}" >> "$GITHUB_ENV"
+
+          python3 scripts/mega/generate_rclone_conf.py \
+            --out "$RCLONE_CONF" \
+            --folder "$FOLDER" \
+            --union-name "$RCLONE_UNION" \
+            --max-accounts "$MAX_ACC"
+
+          echo "═══ Pool Storage Status ═══"
+          bash scripts/rclone-mega-pool.sh status
+
+      - name: "Sync missing videos fill-in-order across accounts"
+        id: sync
+        run: |
+          QUERY="${{ github.event.inputs.archive_query }}"
+          QUERY="${QUERY:-identifier:tml-2026-*}"
+          DRY_RUN="${{ github.event.inputs.dry_run }}"
+          [[ "$DRY_RUN" != "true" ]] && DRY_RUN="false"
+
+          RESULTS=$(curl -fsSL -G "https://archive.org/advancedsearch.php" \
+            --data-urlencode "q=${QUERY}" \
+            --data-urlencode "fl[]=identifier" \
+            --data-urlencode "fl[]=publicdate" \
+            --data-urlencode "sort[]=publicdate asc" \
+            --data-urlencode "rows=500" \
+            --data-urlencode "output=json")
+
+          ITEMS=$(printf '%s' "$RESULTS" | python3 -c "
+          import sys, json
+          for d in json.load(sys.stdin).get('response', {}).get('docs', []):
+              ident = d.get('identifier', '')
+              if ident:
+                  print(ident)
+          ")
+
+          if [[ -z "$ITEMS" ]]; then
+            echo "No items matched query: $QUERY"
+            { echo "uploaded=0"; echo "existing=0"; echo "failed=0"; echo "missing=0"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          EXISTING_FILE="/tmp/rclone_pool_existing.txt"
+          bash scripts/rclone-mega-pool.sh list > "$EXISTING_FILE" || : > "$EXISTING_FILE"
+          USED_REMOTES_FILE="/tmp/rclone_used_remotes.txt"
+          : > "$USED_REMOTES_FILE"
+
+          UPLOADED=0 EXISTING=0 FAILED=0 MISSING=0
+          mkdir -p /tmp/rclone_transfer
+
+          while IFS= read -r ident; do
+            [[ -z "$ident" ]] && continue
+            FILES_JSON=$(curl -fsSL --max-time 30 "https://archive.org/metadata/${ident}/files" 2>/dev/null || echo '{}')
+            FILES=$(printf '%s' "$FILES_JSON" | python3 -c "
+          import sys, json, urllib.parse
+          for f in json.load(sys.stdin).get('result', []):
+              name = f.get('name', '')
+              if name.lower().endswith(('.mp4', '.mkv', '.webm', '.avi', '.mov', '.ts')):
+                  enc = urllib.parse.quote(name, safe='/')
+                  print(f'{name}|{enc}')
+          " 2>/dev/null || true)
+
+            while IFS='|' read -r fname enc_name; do
+              [[ -z "$fname" ]] && continue
+              base=$(basename "$fname")
+              unique_name="${ident}_${base}"
+
+              if grep -Fxq "$unique_name" "$EXISTING_FILE" 2>/dev/null; then
+                EXISTING=$(( EXISTING + 1 ))
+                continue
+              fi
+
+              MISSING=$(( MISSING + 1 ))
+              if [[ "$DRY_RUN" == "true" ]]; then
+                echo "[DRY RUN] Would upload: $unique_name"
+                continue
+              fi
+
+              dl_url="https://archive.org/download/${ident}/${enc_name}"
+              local_file="/tmp/rclone_transfer/${base}"
+              rm -f "$local_file"
+
+              echo "──────────────────────────────────────"
+              echo "Downloading: $unique_name"
+              if ! aria2c -x 8 -s 8 -k 1M --max-tries=4 --retry-wait=3 \
+                --dir=/tmp/rclone_transfer --out="$base" --console-log-level=warn \
+                "$dl_url" 2>&1; then
+                curl -fL --retry 3 --max-time 600 -o "$local_file" "$dl_url" || {
+                  echo "❌ Download failed: $unique_name"
+                  rm -f "$local_file"
+                  FAILED=$(( FAILED + 1 ))
+                  continue
+                }
+              fi
+
+              res=$(bash scripts/rclone-mega-pool.sh upload "$local_file" "$unique_name") || res="ERROR"
+              rm -f "$local_file"
+
+              state="${res%%|*}"
+              rest="${res#*|}"
+              bucket="${rest%%|*}"
+              case "$state" in
+                UPLOADED)
+                  echo "✅ Uploaded to ${bucket}: $unique_name"
+                  echo "$unique_name" >> "$EXISTING_FILE"
+                  echo "$bucket" >> "$USED_REMOTES_FILE"
+                  UPLOADED=$(( UPLOADED + 1 ))
+                  ;;
+                EXISTS)
+                  echo "⏭️ Already in pool: $unique_name"
+                  EXISTING=$(( EXISTING + 1 ))
+                  ;;
+                *)
+                  echo "❌ Upload failed across pool: $unique_name"
+                  FAILED=$(( FAILED + 1 ))
+                  ;;
+              esac
+            done <<< "$FILES"
+          done <<< "$ITEMS"
+
+          echo "═══ Exported Folder Links ═══"
+          LINKS_MD=""
+          for r in $(rclone --config "$RCLONE_CONF" listremotes 2>/dev/null | sed 's/:$//' | grep -E '^mega[0-9]+$' | sort -V); do
+            count=$(rclone --config "$RCLONE_CONF" lsf "${r}:${RCLONE_MEGA_FOLDER#/}" --files-only 2>/dev/null | wc -l | tr -d ' ' || echo 0)
+            if (( count > 0 )); then
+              link=$(bash scripts/rclone-mega-pool.sh link "$r" || true)
+              if [[ -n "$link" ]]; then
+                echo "  ${r} (${count} files): ${link}"
+                LINKS_MD+="- **${r}** (${count} files): ${link}"$'\n'
+              else
+                echo "  ${r} (${count} files): (link unavailable)"
+                LINKS_MD+="- **${r}** (${count} files)"$'\n'
+              fi
+            fi
+          done
+
+          {
+            echo "uploaded=$UPLOADED"
+            echo "existing=$EXISTING"
+            echo "failed=$FAILED"
+            echo "missing=$MISSING"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Rclone MEGA Pool Summary"
+            echo "- **Uploaded:** ${UPLOADED} | **Already in pool:** ${EXISTING} | **Failed:** ${FAILED} | **Missing (dry-run):** ${MISSING}"
+            echo ""
+            echo "### Folder Links"
+            printf '%s\n' "${LINKS_MD:-_No non-empty buckets yet_}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "═══ Final Pool Storage Status ═══"
+          bash scripts/rclone-mega-pool.sh status
+
+          if [[ "$DRY_RUN" != "true" ]] && (( FAILED > 0 )); then
+            exit 1
+          fi
+
+      - name: "Cleanup credentials"
+        if: always()
+        run: |
+          rm -f "$RCLONE_CONF" /tmp/rclone_pool_existing.txt /tmp/rclone_used_remotes.txt
+          rm -rf /tmp/rclone_transfer
+
+      - name: "Send Discord report"
+        if: always() && (steps.sync.outputs.uploaded != '0' || steps.sync.outputs.failed != '0')
+        run: |
+          WEBHOOK="${DISCORD_WEBHOOK_REPORTS:-${DISCORD_WEBHOOK_URL:-}}"
+          [[ -z "$WEBHOOK" ]] && exit 0
+          FAIL_CNT="${{ steps.sync.outputs.failed || '0' }}"
+          COLOR=5763757
+          [[ "$FAIL_CNT" =~ ^[0-9]+$ ]] && (( FAIL_CNT > 0 )) && COLOR=16744448
+          PAYLOAD=$(jq -n \
+            --arg username "${BOT_USERNAME:-☪️ The Muslim Lantern}" \
+            --arg avatar "${AVATAR_URL:-}" \
+            --arg up "${{ steps.sync.outputs.uploaded || '0' }}" \
+            --arg ex "${{ steps.sync.outputs.existing || '0' }}" \
+            --arg fa "$FAIL_CNT" \
+            --arg folder "${RCLONE_MEGA_FOLDER:-The_Muslim_Lantern_Collection}" \
+            --arg ts "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+            --argjson color "$COLOR" \
+            '{
+              username: $username,
+              avatar_url: $avatar,
+              embeds: [{
+                title: "Rclone MEGA Pool Sync",
+                description: (
+                  "**Folder:** `" + $folder + "`\n" +
+                  "✅ Uploaded: **" + $up + "**\n" +
+                  "⏭️ Already in pool: **" + $ex + "**\n" +
+                  "❌ Failed: **" + $fa + "**"
+                ),
+                color: $color,
+                footer: { text: "Rclone MEGA union pool" },
+                timestamp: $ts
+              }]
+            }')
+          curl -s -o /dev/null -w "Discord: HTTP %{http_code}\n" \
+            -H "Content-Type: application/json" -d "$PAYLOAD" "$WEBHOOK" || true
