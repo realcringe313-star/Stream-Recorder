@@ -37,7 +37,8 @@ done
 cmd="${args[0]:-}"
 case "$cmd" in
     obscure)
-        printf 'OBS_%s\n' "${args[1]:-}"
+        # Emit an opaque obscured string that does not contain the plaintext.
+        printf 'OBS_%s\n' "$(printf '%s' "${args[1]:-}" | base64 | tr -d '\n')"
         exit 0
         ;;
     listremotes)
@@ -89,7 +90,8 @@ grep -q '^\[mega1\]' "$CONF" && grep -q '^\[mega2\]' "$CONF" && ok "created mega
 grep -q '^type = union' "$CONF" && grep -q 'upstreams = mega1:My_Collection mega2:My_Collection' "$CONF" \
     && ok "created [mega_pool] union remote pointing at both folders" \
     || bad "union remote misconfigured"
-! grep -q 'SecretPasswordOne' "$CONF" && grep -q 'OBS_SecretPasswordOne' "$CONF" \
+OBS_ONE="OBS_$(printf '%s' 'SecretPasswordOne' | base64 | tr -d '\n')"
+! grep -q 'SecretPasswordOne' "$CONF" && grep -q "$OBS_ONE" "$CONF" \
     && ok "password obscured (no plaintext written)" \
     || bad "plaintext password leaked into rclone.conf"
 
