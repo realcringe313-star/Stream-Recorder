@@ -75,6 +75,61 @@ ATTEMPTS=$(wc -l < "$MEGA_ATTEMPT_LOG" | tr -d ' ')
     && ok "exported rotated MEGA public link (${MEGA_LINKS[0]})" \
     || bad "unexpected MEGA_LINKS[0]: ${MEGA_LINKS[0]:-empty}"
 
+echo "── 2: auto-provisions a fresh account when all existing accounts fail ──"
+REAL_PY="$(command -v python3)"
+mkdir -p "$FIX/pybin"
+cat > "$FIX/pybin/python3" <<PYWRAP
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [[ "\$arg" == *"provision_account.py" ]]; then
+    out=""
+    prev=""
+    for a in "\$@"; do
+      [[ "\$prev" == "--out" ]] && out="\$a"
+      prev="\$a"
+    done
+    printf '{"email":"auto-new@example.com","password":"AutoPass123!","provider":"mail.tm"}' > "\$out"
+    chmod 600 "\$out"
+    echo "Provisioned fresh MEGA account: auto-new@example.com"
+    exit 0
+  fi
+done
+exec "$REAL_PY" "\$@"
+PYWRAP
+chmod +x "$FIX/pybin/python3"
+
+# Make megaput fail for all existing accounts, succeed only for auto-new@example.com
+cat > "$FIX/bin/megaput" <<'EOF'
+#!/usr/bin/env bash
+cfg=""
+while (( $# > 0 )); do
+  case "$1" in
+    --config) cfg="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+email=$(awk -F'= ' '/^Username/{print $2}' "$cfg" | tr -d ' ')
+echo "$email" >> "$MEGA_ATTEMPT_LOG"
+if [[ "$email" == "auto-new@example.com" ]]; then
+  exit 0
+fi
+echo "ERROR: Upload failed: Quota exceeded (EOVERQUOTA)" >&2
+exit 1
+EOF
+chmod +x "$FIX/bin/megaput"
+
+: > "$MEGA_ATTEMPT_LOG"
+MEGA_LINKS=()
+if PATH="$FIX/pybin:$PATH" MEGA_AUTO_PROVISION=true \
+    upload_to_mega_with_failover "$FIX/sample.mp4" "HD" >/dev/null 2>&1; then
+    ok "upload_to_mega_with_failover auto-provisioned and uploaded"
+else
+    bad "upload_to_mega_with_failover failed to use auto-provisioned account"
+fi
+grep -Fxq "auto-new@example.com" "$MEGA_ATTEMPT_LOG" \
+    && ok "upload attempted using newly provisioned email" \
+    || bad "newly provisioned email was never attempted"
+
 echo
 if (( FAILURES > 0 )); then
     echo "RESULT: ❌ ${FAILURES} failure(s)"

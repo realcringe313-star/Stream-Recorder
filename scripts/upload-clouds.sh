@@ -532,6 +532,34 @@ upload_to_mega_with_failover() {
         fi
     fi
 
+    # Final fallback: auto-provision a fresh 20 GB MEGA account when all
+    # existing accounts are full or unreachable (credentials stay in-process,
+    # never committed to the public repo or printed in logs).
+    if [[ "${MEGA_AUTO_PROVISION:-true}" == "true" ]] && [[ -f "$SCRIPT_DIR/mega/provision_account.py" ]]; then
+        log_warn "  MEGA.nz: All existing accounts failed/full — auto-provisioning a fresh MEGA account..."
+        local prov_json prov_email prov_pass
+        prov_json=$(mktemp /tmp/mega_prov_XXXX.json)
+        if ! command -v megatools >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/install-megatools.sh" ]]; then
+            bash "$SCRIPT_DIR/install-megatools.sh" >/dev/null 2>&1 || true
+        fi
+        if python3 "$SCRIPT_DIR/mega/provision_account.py" --out "$prov_json" >/dev/null 2>&1 && [[ -s "$prov_json" ]]; then
+            prov_email=$(jq -r '.email // empty' "$prov_json" 2>/dev/null || true)
+            prov_pass=$(jq -r '.password // empty' "$prov_json" 2>/dev/null || true)
+            rm -f "$prov_json"
+            if [[ -n "$prov_email" && -n "$prov_pass" ]]; then
+                log_ok "  MEGA.nz: Provisioned new account (${prov_email}), uploading now..."
+                export MEGA_EMAIL="$prov_email"
+                export MEGA_PASSWORD="$prov_pass"
+                if upload_to_mega "$file" "$part_name"; then
+                    return 0
+                fi
+            fi
+        else
+            rm -f "$prov_json"
+            log_warn "  MEGA.nz: Auto-provision failed (mail.tm or megatools reg unavailable)"
+        fi
+    fi
+
     return 1
 }
 

@@ -7,11 +7,14 @@
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 set -uo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RCLONE_CONF="${RCLONE_CONF:-/tmp/rclone_mega_pool.conf}"
 RCLONE_UNION="${RCLONE_UNION:-mega_pool}"
 RCLONE_MEGA_FOLDER="${RCLONE_MEGA_FOLDER:-The_Muslim_Lantern_Collection}"
 # Safety reserve in MiB so we never slam into a 20 GB hard cap mid-upload.
 RCLONE_MEGA_MIN_FREE_MB="${RCLONE_MEGA_MIN_FREE_MB:-512}"
+# When every existing MEGA account is full/failing, auto-create a fresh one.
+MEGA_AUTO_PROVISION="${MEGA_AUTO_PROVISION:-true}"
 
 _rc_remotes() {
     rclone --config "$RCLONE_CONF" listremotes 2>/dev/null \
@@ -86,6 +89,69 @@ pool_folder_link() {
     rclone --config "$RCLONE_CONF" link "$target" 2>/dev/null | grep -oE 'https://mega\.nz/[^[:space:]]+' | head -1 || true
 }
 
+_rc_append_account() {
+    local email="$1" pass="$2"
+    local folder="${RCLONE_MEGA_FOLDER#/}"
+    local last_num next_num obs new_remote new_upstream
+    last_num=$(_rc_remotes | sed 's/^mega//' | sort -n | tail -1 || echo 0)
+    [[ "$last_num" =~ ^[0-9]+$ ]] || last_num=0
+    next_num=$(( last_num + 1 ))
+    new_remote="mega${next_num}"
+    obs=$(rclone obscure "$pass" 2>/dev/null) || return 1
+    [[ -n "$obs" ]] || return 1
+    new_upstream="${new_remote}:${folder}"
+    [[ -z "$folder" ]] && new_upstream="${new_remote}:"
+
+    python3 - "$RCLONE_CONF" "$RCLONE_UNION" "$new_remote" "$email" "$obs" "$new_upstream" <<'PY'
+import os, sys
+from pathlib import Path
+
+conf_path, union_name, remote, email, obs, upstream = sys.argv[1:7]
+p = Path(conf_path)
+text = p.read_text(encoding="utf-8") if p.is_file() else ""
+lines = text.splitlines()
+out = []
+in_union = False
+updated_union = False
+for line in lines:
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        in_union = (stripped[1:-1] == union_name)
+    if in_union and stripped.startswith("upstreams"):
+        key, _, val = line.partition("=")
+        vals = val.strip().split()
+        if upstream not in vals:
+            vals.append(upstream)
+        out.append(f"{key.strip()} = {' '.join(vals)}")
+        updated_union = True
+        continue
+    out.append(line)
+
+block = [
+    "",
+    f"[{remote}]",
+    "type = mega",
+    f"user = {email}",
+    f"pass = {obs}",
+    "",
+]
+out.extend(block)
+if not updated_union:
+    out.extend([
+        f"[{union_name}]",
+        "type = union",
+        f"upstreams = {upstream}",
+        "action_policy = epall",
+        "create_policy = ff",
+        "search_policy = ff",
+        "",
+    ])
+p.write_text("\n".join(out).lstrip("\n") + "\n", encoding="utf-8")
+os.chmod(p, 0o600)
+PY
+    echo "$new_remote"
+}
+
 pool_upload() {
     local local_file="$1"
     local remote_name="${2:-$(basename "$local_file")}"
@@ -122,6 +188,30 @@ pool_upload() {
         fi
         echo "WARN: upload failed on $r, spilling over to next account" >&2
     done < <(_rc_remotes)
+
+    # Auto-provision a fresh 20 GB account when every existing account is full/failing.
+    if [[ "${MEGA_AUTO_PROVISION:-true}" == "true" ]] && [[ -f "$SCRIPT_DIR/mega/provision_account.py" ]]; then
+        echo "INFO: all existing MEGA accounts full/failed — auto-provisioning a fresh account" >&2
+        local prov_json prov_email prov_pass new_remote
+        prov_json=$(mktemp /tmp/mega_pool_prov_XXXX.json)
+        if python3 "$SCRIPT_DIR/mega/provision_account.py" --out "$prov_json" >&2 && [[ -s "$prov_json" ]]; then
+            prov_email=$(jq -r '.email // empty' "$prov_json" 2>/dev/null || true)
+            prov_pass=$(jq -r '.password // empty' "$prov_json" 2>/dev/null || true)
+            rm -f "$prov_json"
+            if [[ -n "$prov_email" && -n "$prov_pass" ]]; then
+                if new_remote=$(_rc_append_account "$prov_email" "$prov_pass") && [[ -n "$new_remote" ]]; then
+                    rclone --config "$RCLONE_CONF" mkdir "${new_remote}:${folder}" >/dev/null 2>&1 || true
+                    if rclone --config "$RCLONE_CONF" copyto --retries 3 --low-level-retries 5 \
+                        "$local_file" "${new_remote}:${folder}/${remote_name}" >&2; then
+                        echo "UPLOADED|${new_remote}|${remote_name}"
+                        return 0
+                    fi
+                fi
+            fi
+        else
+            rm -f "$prov_json"
+        fi
+    fi
 
     echo "ERROR: no MEGA account in pool had space/succeeded for $remote_name" >&2
     return 1

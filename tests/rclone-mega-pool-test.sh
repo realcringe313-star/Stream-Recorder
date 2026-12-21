@@ -122,6 +122,85 @@ LINK=$(bash "$ROOT/scripts/rclone-mega-pool.sh" link mega2)
     && ok "exported folder link cleanly" \
     || bad "unexpected folder link: '$LINK'"
 
+echo "── 3: auto-provisions mega3 when mega1 and mega2 are both full ──"
+REAL_PY="$(command -v python3)"
+mkdir -p "$WORK/pybin"
+cat > "$WORK/pybin/python3" <<PYWRAP
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [[ "\$arg" == *"provision_account.py" ]]; then
+    out=""
+    prev=""
+    for a in "\$@"; do
+      [[ "\$prev" == "--out" ]] && out="\$a"
+      prev="\$a"
+    done
+    printf '{"email":"auto3@example.com","password":"AutoPoolPass!","provider":"mail.tm"}' > "\$out"
+    chmod 600 "\$out"
+    echo "Provisioned fresh MEGA account: auto3@example.com"
+    exit 0
+  fi
+done
+exec "$REAL_PY" "\$@"
+PYWRAP
+chmod +x "$WORK/pybin/python3"
+
+cat > "$WORK/bin/rclone" <<'EOF'
+#!/usr/bin/env bash
+set -u
+args=()
+while (( $# > 0 )); do
+    case "$1" in
+        --config) shift 2 ;;
+        *) args+=("$1"); shift ;;
+    esac
+done
+cmd="${args[0]:-}"
+case "$cmd" in
+    obscure)
+        printf 'OBS_%s\n' "$(printf '%s' "${args[1]:-}" | base64 | tr -d '\n')"
+        exit 0
+        ;;
+    listremotes)
+        printf 'mega1:\nmega2:\nmega_pool:\n'
+        exit 0
+        ;;
+    about)
+        # Both existing accounts are full
+        echo '{"total":21474836480,"used":21450000000,"free":24836480}'
+        exit 0
+        ;;
+    lsf)
+        exit 0
+        ;;
+    mkdir)
+        exit 0
+        ;;
+    copyto)
+        dest="${args[$(( ${#args[@]} - 1 ))]}"
+        echo "$dest" >> "$MOCK_STATE/uploads.log"
+        exit 0
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+EOF
+chmod +x "$WORK/bin/rclone"
+: > "$MOCK_STATE/uploads.log"
+
+OUT_AUTO=$(PATH="$WORK/pybin:$PATH" MEGA_AUTO_PROVISION=true \
+    bash "$ROOT/scripts/rclone-mega-pool.sh" upload "$WORK/new_video.mp4" "spillover_auto.mp4")
+[[ "$OUT_AUTO" == "UPLOADED|mega3|spillover_auto.mp4" ]] \
+    && ok "auto-provisioned mega3 and uploaded when pool was full" \
+    || bad "expected UPLOADED|mega3|spillover_auto.mp4, got '$OUT_AUTO'"
+grep -q '^\[mega3\]' "$CONF" && grep -q 'mega3:My_Collection' "$CONF" \
+    && ok "appended mega3 to rclone.conf and union upstreams" \
+    || bad "mega3 not properly added to rclone.conf"
+! grep -q 'AutoPoolPass!' "$CONF" \
+    && ok "auto-provisioned password obscured in rclone.conf" \
+    || bad "plaintext auto-provisioned password leaked into rclone.conf"
+
 echo
 if (( FAILURES > 0 )); then
     echo "RESULT: ❌ ${FAILURES} failure(s)"

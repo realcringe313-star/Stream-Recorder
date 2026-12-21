@@ -72,6 +72,7 @@ jobs:
           if ! command -v rclone >/dev/null 2>&1; then
             curl -fsSL https://rclone.org/install.sh | sudo bash
           fi
+          bash scripts/install-megatools.sh || true
           rclone version | head -1
 
       - name: "Build temporary rclone union config"
