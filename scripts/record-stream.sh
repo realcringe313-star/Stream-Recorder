@@ -1658,6 +1658,52 @@ record_stream() {
         set_output "recording_success" "false"
         return 1
     fi
+
+    # ── Chat-span completeness check + zero-delay VOD backup/rescue ──────────
+    # Trust live chat span as the ground-truth duration standard. Race to grab
+    # the VOD with ZERO sleep immediately after ending because the channel
+    # privates VODs within seconds.
+    if [[ -f "${SCRIPT_DIR}/vod-mega-backup.sh" && "${CUSTOM_DURATION_MODE:-false}" != "true" ]]; then
+        # shellcheck source=scripts/vod-mega-backup.sh
+        source "${SCRIPT_DIR}/vod-mega-backup.sh"
+        check_partial_against_chat "$raw_output" "$chat_output" "$chat_jsonl" || true
+
+        local vod_backup_path="${RECORD_DIR}/vod_only_backup.mp4"
+        if grab_vod_fast "$video_url" "$vod_backup_path"; then
+            set_env "VOD_BACKUP_FILE" "$vod_backup_path"
+            if [[ "${RECORD_IS_PARTIAL:-false}" == "true" ]]; then
+                local vod_len live_len
+                vod_len=$(_video_duration_sec "$vod_backup_path")
+                live_len="${RECORD_VIDEO_DUR_SEC:-0}"
+                if (( vod_len > live_len )); then
+                    log_ok "VOD rescue is longer (${vod_len}s > ${live_len}s) — promoting VOD to main recording!"
+                    cp -f "$vod_backup_path" "$raw_output"
+                    _note_recording_method "VOD rescue (chat-span): ${VOD_GRAB_METHOD:-yt-dlp}" "yt-dlp (post-stream VOD)" "auto"
+                    check_partial_against_chat "$raw_output" "$chat_output" "$chat_jsonl" || true
+                fi
+            fi
+        elif [[ "${RECORD_IS_PARTIAL:-false}" == "true" ]]; then
+            # Fast second retry (no 60s wait) right before flagging partial.
+            sleep 3
+            if grab_vod_fast "$video_url" "$vod_backup_path"; then
+                set_env "VOD_BACKUP_FILE" "$vod_backup_path"
+                local vod_len live_len
+                vod_len=$(_video_duration_sec "$vod_backup_path")
+                live_len="${RECORD_VIDEO_DUR_SEC:-0}"
+                if (( vod_len > live_len )); then
+                    log_ok "VOD rescue retry succeeded (${vod_len}s > ${live_len}s) — promoting VOD to main recording!"
+                    cp -f "$vod_backup_path" "$raw_output"
+                    _note_recording_method "VOD rescue (chat-span): ${VOD_GRAB_METHOD:-yt-dlp}" "yt-dlp (post-stream VOD)" "auto"
+                    check_partial_against_chat "$raw_output" "$chat_output" "$chat_jsonl" || true
+                fi
+            fi
+        fi
+
+        set_env "RECORD_IS_PARTIAL"     "${RECORD_IS_PARTIAL:-false}"
+        set_env "RECORD_PARTIAL_REASON" "${RECORD_PARTIAL_REASON:-}"
+        set_env "RECORD_CHAT_SPAN_SEC"  "${RECORD_CHAT_SPAN_SEC:-0}"
+        set_env "RECORD_CHAT_SPAN_FMT"  "${RECORD_CHAT_SPAN_FMT:-}"
+    fi
     
     # ── Record end time ──────────────────────────────────────────────────────
     # Telemetry: the notification must be able to answer "how was this

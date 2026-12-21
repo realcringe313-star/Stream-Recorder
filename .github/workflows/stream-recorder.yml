@@ -592,6 +592,20 @@ jobs:
         continue-on-error: true
         run: bash scripts/upload-clouds.sh
 
+      # ─── 10b. VOD-ONLY MEGA POOL BACKUP (NEVER UPLOADED ELSEWHERE) ────────
+      # Uploads the captured YouTube VOD ONLY to the dedicated rclone MEGA pool
+      # folder `The_Muslim_Lantern_VODs` and updates Rentry + Pastebin + Discord.
+      - name: "Backup VOD to VOD-only MEGA pool"
+        id: vod_mega_backup
+        if: steps.record.outputs.recording_success == 'true'
+        continue-on-error: true
+        env:
+          MEGA_ACCOUNTS_JSON: ${{ secrets.MEGA_ACCOUNTS_JSON }}
+          VOD_MEGA_ACCOUNTS_JSON: ${{ secrets.VOD_MEGA_ACCOUNTS_JSON }}
+          PASTEBIN_API_KEY: ${{ secrets.PASTEBIN_API_KEY }}
+          VOD_MEGA_FOLDER: The_Muslim_Lantern_VODs
+        run: bash scripts/vod-mega-backup.sh backup
+
       # ─── 11. SEND COMPLETE NOTIFICATION ─────────────────────────────────
       - name: "✅ Notify on recording complete"
         if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && steps.upload.outcome != 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome == 'success'))

@@ -18,6 +18,8 @@ on:
 env:
   MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
   MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+  MEGA_ACCOUNTS_JSON: ${{ secrets.MEGA_ACCOUNTS_JSON }}
+  VOD_MEGA_ACCOUNTS_JSON: ${{ secrets.VOD_MEGA_ACCOUNTS_JSON }}
   DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
   DISCORD_WEBHOOK_REPORTS: ${{ secrets.DISCORD_WEBHOOK_REPORTS }}
   AVATAR_URL: ${{ secrets.AVATAR_URL }}
@@ -97,6 +99,35 @@ jobs:
             rm -f scripts/mega/signin_results.json
           else
             echo "ℹ️ No accounts.csv, no generated accounts to check"
+          fi
+
+          # Method 3: Keep alive all rclone pool accounts (MEGA_ACCOUNTS_JSON & VOD_MEGA_ACCOUNTS_JSON)
+          if [[ -n "${MEGA_ACCOUNTS_JSON:-}" || -n "${VOD_MEGA_ACCOUNTS_JSON:-}" ]]; then
+            echo ""
+            echo "Keeping rclone MEGA pool accounts alive..."
+            if ! command -v rclone >/dev/null 2>&1; then
+              curl -fsSL https://rclone.org/install.sh | sudo bash >/dev/null 2>&1 || true
+            fi
+            if command -v rclone >/dev/null 2>&1; then
+              for src_var in MEGA_ACCOUNTS_JSON VOD_MEGA_ACCOUNTS_JSON; do
+                raw_json="${!src_var:-}"
+                [[ -z "$raw_json" ]] && continue
+                tmp_conf="/tmp/keepalive_${src_var}.conf"
+                if MEGA_ACCOUNTS_JSON="$raw_json" python3 scripts/mega/generate_rclone_conf.py --out "$tmp_conf" --union-name "ka_pool" >/dev/null 2>&1; then
+                  while IFS= read -r rem; do
+                    [[ -z "$rem" ]] && continue
+                    if rclone --config "$tmp_conf" about "${rem}:" >/dev/null 2>&1; then
+                      MEGA_OK=$((MEGA_OK + 1))
+                      echo "  ✅ ${src_var}:${rem} alive"
+                    else
+                      echo "  ❌ ${src_var}:${rem} failed"
+                    fi
+                    MEGA_TOTAL=$((MEGA_TOTAL + 1))
+                  done < <(rclone --config "$tmp_conf" listremotes 2>/dev/null | sed 's/:$//' | grep -E '^mega[0-9]+$' | sort -V)
+                fi
+                rm -f "$tmp_conf"
+              done
+            fi
           fi
 
           # Set output

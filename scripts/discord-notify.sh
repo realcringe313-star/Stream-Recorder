@@ -421,11 +421,37 @@ notify_recording_complete() {
     local method_val="$record_method"
     [[ -n "$record_tool" && "$record_tool" != "unknown" ]] && method_val+=$'\n'"\`${record_tool}\`"
 
-    # Color based on upload success
+    # Color based on upload success and completeness check
+    local is_partial="${RECORD_IS_PARTIAL:-false}"
+    local partial_reason="${RECORD_PARTIAL_REASON:-}"
+    local chat_span_fmt="${RECORD_CHAT_SPAN_FMT:-}"
+    local vod_mega_file="${VOD_MEGA_FILE_LINK:-}"
+    local vod_mega_folder="${VOD_MEGA_FOLDER_LINK:-}"
+    local vod_rentry="${VOD_RENTRY_URL:-}"
+    local vod_pastebin="${VOD_PASTEBIN_URL:-}"
+
     local color=5763757         # green, all good
     [[ "$upload_count" == "0" ]]                     && color=15158332   # red, all failed
     [[ "$upload_count" != "0" ]] && \
-    [[ "$upload_count" != "$upload_total" ]]          && color=16761095   # amber, partial
+    [[ "$upload_count" != "$upload_total" ]]          && color=16761095   # amber, partial uploads
+    [[ "$is_partial" == "true" && "$upload_count" != "0" ]] && color=16761095
+
+    local header_status="✅  ARCHIVED SUCCESSFULLY  ─  "
+    [[ "$is_partial" == "true" ]] && header_status="⚠️  PARTIAL RECORDING  ─  "
+
+    local vod_mega_val=""
+    if [[ -n "$vod_mega_file" || -n "$vod_mega_folder" ]]; then
+        [[ -n "$vod_mega_file" ]] && vod_mega_val+="[VOD File](${vod_mega_file})"
+        if [[ -n "$vod_mega_folder" ]]; then
+            [[ -n "$vod_mega_val" ]] && vod_mega_val+=" · "
+            vod_mega_val+="[VOD Folder](${vod_mega_folder})"
+        fi
+        [[ -n "$vod_rentry" ]]   && vod_mega_val+=$'\n'"[Rentry VOD Index](${vod_rentry})"
+        if [[ -n "$vod_pastebin" ]]; then
+            [[ -n "$vod_rentry" ]] && vod_mega_val+=" · " || vod_mega_val+=$'\n'
+            vod_mega_val+="[Pastebin](${vod_pastebin})"
+        fi
+    fi
 
     # Extract URLs from "PartName|url" semicolon-delimited env vars
     # HD links only (compressed/480p variant removed from pipeline)
@@ -575,6 +601,11 @@ notify_recording_complete() {
         --arg st0807_url       "$st0807_url" \
         --arg vikingfile_url   "$vikingfile_url" \
         --arg chat_status    "$chat_status" \
+        --arg header_status  "$header_status" \
+        --arg is_partial     "$is_partial" \
+        --arg partial_reason "$partial_reason" \
+        --arg chat_span_fmt  "$chat_span_fmt" \
+        --arg vod_mega_val   "$vod_mega_val" \
         --arg dash_url       "$dashboard_url" \
         --arg timestamp      "$timestamp" \
         --arg bot_ver        "${RECORDER_VERSION:-3.0.0}" \
@@ -587,16 +618,19 @@ notify_recording_complete() {
             embeds: [
               {
                 author: {
-                    name:     ("✅  ARCHIVED SUCCESSFULLY  ─  " + $channel),
+                    name:     ($header_status + $channel),
                     url:      $video_url,
                     icon_url: $avatar
                 },
                 title:       (" " + $title),
                 url:         $video_url,
                 description: (
-                    "> **" + $channel + "** live stream has been **recorded**, **processed**, and\n" +
-                    "> **uploaded** to the cloud archive.\n" +
-                    "\n" +
+                    (if $is_partial == "true" then
+                        "> ⚠️ **PARTIAL CAPTURE:** " + (if $partial_reason != "" then $partial_reason else "video is shorter than live chat span" end) + "\n\n"
+                    else
+                        "> **" + $channel + "** live stream has been **recorded**, **processed**, and\n" +
+                        "> **uploaded** to the cloud archive.\n\n"
+                    end) +
                     "```ansi\n" +
                     "\u001b[1;32m╔══════════════════════════════════════╗\u001b[0m\n" +
                     "\u001b[1;32m║\u001b[0m   Duration   " + $duration + "\n" +
@@ -624,6 +658,8 @@ notify_recording_complete() {
                         (if $mega_url        != "" then { name: " MEGA.nz",      value: ("[Download (Permanent)](" + $mega_url + ")"),               inline: true } else empty end),
                         (if $st0807_url      != "" then { name: (" " + $st0807_label), value: ("[Watch / Download](" + $st0807_url + ")"),           inline: true } else empty end),
                         (if $vikingfile_url  != "" then { name: " VikingFile",    value: ("[Download](" + $vikingfile_url + ")"),                   inline: true } else empty end),
+                        (if $vod_mega_val    != "" then { name: " 📼 VOD-Only MEGA", value: $vod_mega_val, inline: false } else empty end),
+                        (if $is_partial == "true" then { name: " ⚠️ Capture Check", value: ("Video `" + $duration + "` vs Live Chat `" + (if $chat_span_fmt != "" then $chat_span_fmt else "longer" end) + "` — VOD rescue attempted"), inline: false } else empty end),
                         
                         
                         (if ($gofile_url == "" and $pixeldrain_url == "" and $archive_url == "" and $mega_url == "" and $st0807_url == "" and $vikingfile_url == "") then
