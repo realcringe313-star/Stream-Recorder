@@ -1441,6 +1441,27 @@ record_stream() {
     
     # ── Check Results ────────────────────────────────────────────────────────
     log_separator
+
+    # ── Parallel zero-delay VOD grab ─────────────────────────────────────────
+    # Launch VOD capture immediately as the recording loop finishes — BEFORE
+    # chat shutdown, chat replay fetch, and ffmpeg segment merging — so we race
+    # the streamer's Private button with zero extra delay.
+    local vod_backup_path="${RECORD_DIR}/vod_only_backup.mp4"
+    local vod_method_file="${RECORD_DIR}/method_logs/vod_grab_method.txt"
+    local vod_grab_log="${RECORD_DIR}/method_logs/vod_grab.log"
+    local vod_grab_pid=""
+    if [[ -f "${SCRIPT_DIR}/vod-mega-backup.sh" && "${CUSTOM_DURATION_MODE:-false}" != "true" ]]; then
+        # shellcheck source=scripts/vod-mega-backup.sh
+        source "${SCRIPT_DIR}/vod-mega-backup.sh"
+        rm -f "$vod_backup_path" "$vod_method_file"
+        log_info "Launching parallel zero-delay VOD grab in background..."
+        (
+            if grab_vod_fast "$video_url" "$vod_backup_path" >"$vod_grab_log" 2>&1; then
+                printf '%s' "${VOD_GRAB_METHOD:-yt-dlp}" > "$vod_method_file"
+            fi
+        ) &
+        vod_grab_pid=$!
+    fi
     
     # Stop live chat capturer gracefully
     if [[ -n "${chat_pid:-}" ]]; then
@@ -1659,17 +1680,27 @@ record_stream() {
         return 1
     fi
 
-    # ── Chat-span completeness check + zero-delay VOD backup/rescue ──────────
-    # Trust live chat span as the ground-truth duration standard. Race to grab
-    # the VOD with ZERO sleep immediately after ending because the channel
-    # privates VODs within seconds.
+    # ── Chat-span completeness check + parallel VOD backup/rescue result ────
+    # Trust live chat span as the ground-truth duration standard. Reap the
+    # background VOD grab started before chat/merge; if it missed and the
+    # capture is partial, do one fast immediate retry.
     if [[ -f "${SCRIPT_DIR}/vod-mega-backup.sh" && "${CUSTOM_DURATION_MODE:-false}" != "true" ]]; then
-        # shellcheck source=scripts/vod-mega-backup.sh
-        source "${SCRIPT_DIR}/vod-mega-backup.sh"
+        if [[ -n "$vod_grab_pid" ]]; then
+            log_info "Waiting for parallel VOD grab (PID: ${vod_grab_pid})..."
+            wait "$vod_grab_pid" 2>/dev/null || true
+            [[ -s "$vod_method_file" ]] && VOD_GRAB_METHOD="$(cat "$vod_method_file" 2>/dev/null || true)"
+            [[ -s "$vod_grab_log" ]] && tail -5 "$vod_grab_log" 2>/dev/null || true
+        fi
+
         check_partial_against_chat "$raw_output" "$chat_output" "$chat_jsonl" || true
 
-        local vod_backup_path="${RECORD_DIR}/vod_only_backup.mp4"
-        if grab_vod_fast "$video_url" "$vod_backup_path"; then
+        if [[ ! -s "$vod_backup_path" && "${RECORD_IS_PARTIAL:-false}" == "true" ]]; then
+            # Fast second retry (no 60s wait) right before flagging partial.
+            sleep 3
+            grab_vod_fast "$video_url" "$vod_backup_path" || true
+        fi
+
+        if [[ -s "$vod_backup_path" ]]; then
             set_env "VOD_BACKUP_FILE" "$vod_backup_path"
             if [[ "${RECORD_IS_PARTIAL:-false}" == "true" ]]; then
                 local vod_len live_len
@@ -1677,21 +1708,6 @@ record_stream() {
                 live_len="${RECORD_VIDEO_DUR_SEC:-0}"
                 if (( vod_len > live_len )); then
                     log_ok "VOD rescue is longer (${vod_len}s > ${live_len}s) — promoting VOD to main recording!"
-                    cp -f "$vod_backup_path" "$raw_output"
-                    _note_recording_method "VOD rescue (chat-span): ${VOD_GRAB_METHOD:-yt-dlp}" "yt-dlp (post-stream VOD)" "auto"
-                    check_partial_against_chat "$raw_output" "$chat_output" "$chat_jsonl" || true
-                fi
-            fi
-        elif [[ "${RECORD_IS_PARTIAL:-false}" == "true" ]]; then
-            # Fast second retry (no 60s wait) right before flagging partial.
-            sleep 3
-            if grab_vod_fast "$video_url" "$vod_backup_path"; then
-                set_env "VOD_BACKUP_FILE" "$vod_backup_path"
-                local vod_len live_len
-                vod_len=$(_video_duration_sec "$vod_backup_path")
-                live_len="${RECORD_VIDEO_DUR_SEC:-0}"
-                if (( vod_len > live_len )); then
-                    log_ok "VOD rescue retry succeeded (${vod_len}s > ${live_len}s) — promoting VOD to main recording!"
                     cp -f "$vod_backup_path" "$raw_output"
                     _note_recording_method "VOD rescue (chat-span): ${VOD_GRAB_METHOD:-yt-dlp}" "yt-dlp (post-stream VOD)" "auto"
                     check_partial_against_chat "$raw_output" "$chat_output" "$chat_jsonl" || true
