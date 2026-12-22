@@ -211,23 +211,6 @@ check_cookie_health() {
     return 0
 }
 
-# Hands-free self-refresh: only from the daily Cookie health sentinel
-# workflow (never during a recording run). Uses the existing secret for a
-# logged-in YouTube visit inside the runner and writes the rotated jar back
-# to the same secret; see scripts/refresh-youtube-cookies.py. A failure here
-# fails the sentinel so it is noticed before the night window.
-_self_refresh_cookie() {
-    [[ "${GITHUB_WORKFLOW:-}" == "Cookie health sentinel" ]] || return 0
-    [[ -n "${YOUTUBE_COOKIES:-}" ]] || return 0
-    log_step "Self-refreshing YouTube cookie secret (hands-free)..."
-    pip3 install --quiet requests pynacl 2>/dev/null || {
-        log_error "Could not install requests/pynacl for cookie self-refresh"
-        return 1
-    }
-    python3 "$SCRIPT_DIR/refresh-youtube-cookies.py"
-}
-
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     check_cookie_health
-    _self_refresh_cookie
 fi
