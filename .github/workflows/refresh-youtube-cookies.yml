@@ -3,35 +3,25 @@ name: "Refresh YouTube cookies"
 # Keeps the YOUTUBE_COOKIES secret fresh for stream-recorder, stream-sniper and
 # youtube-to-archive.
 #
-# How it works (mode "auto", every Monday):
-#   1. Loads the current cookies from secrets.YOUTUBE_COOKIES into Chrome,
-#      opens YouTube, lets Google rotate the session cookies and saves the
-#      updated cookies back to secrets.YOUTUBE_COOKIES (uses secrets.GH_PAT).
-#   2. If the current cookies are already logged out, it falls back to signing
-#      in with secrets.YT_EMAIL + secrets.YT_PASSWORD (+ secrets.YT_TOTP_SECRET
-#      if 2FA via authenticator app is enabled) and saves those cookies.
+# Rotate-only by design (owner decision, 2026-12-22): every Monday this loads
+# the current cookies from secrets.YOUTUBE_COOKIES into Chrome, opens YouTube,
+# lets Google rotate the session cookies, verifies the session is logged in,
+# and saves the updated cookies back to secrets.YOUTUBE_COOKIES (using
+# secrets.GH_PAT). No Google password or TOTP secret is stored in GitHub, and
+# no password login is attempted from Actions: Google commonly blocks datacenter
+# sign-ins and can flag the account. If the cookie ever dies completely, the
+# run fails safely, leaves the old secret unchanged, and the owner re-exports
+# a fresh cookie manually.
 #
 # Required repository secrets:
 #   YOUTUBE_COOKIES  - current cookies (already used by the recorder workflows)
 #   GH_PAT           - token allowed to update Actions secrets on this repo
-# Optional fallback login secrets (use a BURNER Google account):
-#   YT_EMAIL, YT_PASSWORD, YT_TOTP_SECRET  (base32 authenticator secret)
 
 on:
   schedule:
     # Monday 04:00 UTC = Monday 09:00 Pakistan time
     - cron: "0 4 * * 1"
   workflow_dispatch:
-    inputs:
-      mode:
-        description: "auto = rotate, fall back to Google login; rotate = only rotate; login = force Google login"
-        required: false
-        type: choice
-        options:
-          - auto
-          - rotate
-          - login
-        default: auto
 
 permissions:
   contents: read
@@ -56,18 +46,15 @@ jobs:
 
       - name: "Install browser dependencies"
         run: |
-          python -m pip install --quiet playwright pyotp requests pynacl
+          python -m pip install --quiet playwright requests pynacl
           python -m playwright install --with-deps chromium
           sudo apt-get install -y -qq xvfb
 
-      - name: "Refresh YouTube cookies"
+      - name: "Refresh YouTube cookies (rotate only)"
         env:
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
-          YT_EMAIL: ${{ secrets.YT_EMAIL }}
-          YT_PASSWORD: ${{ secrets.YT_PASSWORD }}
-          YT_TOTP_SECRET: ${{ secrets.YT_TOTP_SECRET }}
           GH_PAT: ${{ secrets.GH_PAT }}
           YT_COOKIE_SECRET_NAME: YOUTUBE_COOKIES
           YT_BROWSER_HEADLESS: "0"
-          YT_MODE: ${{ github.event.inputs.mode || 'auto' }}
+          YT_MODE: rotate
         run: xvfb-run -a python scripts/refresh_youtube_cookies.py
