@@ -24,6 +24,8 @@ def valid_chat(path: pathlib.Path) -> int:
         data = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return 0
+    if not isinstance(data, dict):
+        return 0
     if data.get("demo") is True or not isinstance(data.get("messages"), list):
         return 0
     return len(data["messages"])
@@ -61,6 +63,31 @@ def main() -> int:
             log(f"refusing to update recordings.json: {exc}")
 
     by_id = {str(r.get("video_id", "")): r for r in records if r.get("video_id")}
+
+    # Catbox rejects anonymous uploads from GitHub Actions with
+    # "HTTP 412: Invalid uploader". The chat JSON committed under data/chat/
+    # is the authoritative archive, so a missing userhash must not fail the
+    # whole archiver every run and mask real capture failures. Publishing
+    # resumes automatically once the CATBOX_USERHASH secret is set.
+    if not os.environ.get("CATBOX_USERHASH") and not os.environ.get("CATBOX_TEST_URL"):
+        pending = 0
+        for path in sorted(CHAT_DIR.glob("*.json")):
+            if len(path.stem) != 11 or valid_chat(path) <= 0:
+                continue
+            existing = str((by_id.get(path.stem) or {}).get("chat_url", ""))
+            if not existing.startswith("https://files.catbox.moe/"):
+                pending += 1
+        log(
+            "CATBOX_USERHASH not set; skipping Catbox mirror for "
+            f"{pending} chat(s). Repo copies under data/chat/ remain archived."
+        )
+        print(f"uploaded=0 skipped={pending} failed=0")
+        out = os.environ.get("GITHUB_OUTPUT")
+        if out:
+            with open(out, "a", encoding="utf-8") as fh:
+                fh.write(f"uploaded=0\nskipped={pending}\nfailed=0\n")
+        return 0
+
     uploaded = 0
     skipped = 0
     failed = 0

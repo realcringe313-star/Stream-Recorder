@@ -28,4 +28,14 @@ REPO_ROOT="$TMP" CATBOX_TEST_URL="https://files.catbox.moe/testchat.json" \
 grep -q 'uploaded=0' "$TMP/second.log" && grep -q 'skipped=1' "$TMP/second.log" \
   || { echo 'RED: duplicate Catbox upload was not skipped'; exit 1; }
 
+# Without a userhash Catbox rejects anonymous Actions uploads (HTTP 412).
+# The repo copy is the archive, so publishing must skip cleanly, not fail.
+printf '%s' '[{"video_id":"abcdefghijk","chat_url":""}]' > "$TMP/data/recordings.json"
+if ! REPO_ROOT="$TMP" CATBOX_USERHASH="" CATBOX_TEST_URL="" \
+  "$PYTHON_BIN" "$ROOT/scripts/chat/publish-catbox.py" > "$TMP/nouserhash.log"; then
+  echo 'RED: missing CATBOX_USERHASH failed the publisher'; exit 1
+fi
+grep -q 'uploaded=0 skipped=1 failed=0' "$TMP/nouserhash.log" \
+  || { echo 'RED: missing CATBOX_USERHASH was not skipped cleanly'; exit 1; }
+
 echo 'GREEN: chat Catbox publishing stores links and skips duplicates'
