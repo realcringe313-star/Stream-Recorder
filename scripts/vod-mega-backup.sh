@@ -158,11 +158,14 @@ grab_vod_fast() {
         attempts+=(
             "cookies|web_creator|Cookies+web_creator"
             "cookies|tv_embedded|Cookies+tv_embedded"
+            "cookies|tv_downgraded|Cookies+tv_downgraded"
         )
     fi
     attempts+=(
         "none|android_vr|Android VR (cookieless)"
         "none|mediaconnect|mediaconnect (cookieless)"
+        "none|tv_samsung|TV Samsung (cookieless, new default)"
+        "none|visionos|visionOS (cookieless, new default)"
         "none|mweb|Mobile Web (cookieless)"
         "none|web|Web (cookieless)"
         "none|ios|iOS (cookieless)"

@@ -9,10 +9,10 @@
 # ║  usually hours before the next stream goes live.                             ║
 # ║                                                                              ║
 # ║  Method matrix is ALIGNED with scripts/record-stream.sh (cookieless only):   ║
-# ║    D android_vr · C mediaconnect · G plain yt-dlp · E mweb · J ffmpeg HLS    ║
-# ║    H ytarchive (live-only, SKIPped on a VOD) · I streamlink hardened ·       ║
-# ║    F streamlink · K real-browser session (SeleniumBase UC, Method K)         ║
-# ║  A+B are deliberately absent: they need a cookie jar, so they are not        ║
+# ║    D android_vr · L tv_samsung · M visionos · C mediaconnect · G plain       ║
+# ║    yt-dlp · E mweb · J ffmpeg HLS · H ytarchive (live-only, SKIPped on a     ║
+# ║    VOD) · I streamlink hardened · F streamlink · K real-browser session      ║
+# ║  A+B+N are deliberately absent: they need a cookie jar, so they are not      ║
 # ║  "cookieless" and can never be the reason a public stream is missed.         ║
 # ║  tests/cookieless-smoke-test.sh locks this table against record-stream.sh.   ║
 # ║                                                                              ║
@@ -36,9 +36,11 @@ if [[ -f "$SCRIPT_DIR/browser-session.sh" ]]; then
     source "$SCRIPT_DIR/browser-session.sh"
 fi
 
-METHOD_ORDER=(K D C G E J H I F)
+METHOD_ORDER=(K D L M C G E J H I F)
 declare -A METHOD_LABEL=(
     [D]="Android VR (cookieless 1080p, primary)"
+    [L]="TV Samsung player (cookieless, new default)"
+    [M]="visionOS player (cookieless, new default)"
     [C]="mediaconnect player (no cookies)"
     [G]="Plain yt-dlp (default auto-select)"
     [E]="Mobile web player (mweb)"
@@ -216,6 +218,8 @@ run_streamlink() {   # $1=method  $2=hardened|default
 
 run_method_d() { local a=(--extractor-args "youtube:player_client=android_vr"); run_ytdlp D a; }
 run_method_c() { local a=(--extractor-args "youtube:player_client=mediaconnect"); run_ytdlp C a; }
+run_method_l() { local a=(--extractor-args "youtube:player_client=tv_samsung"); run_ytdlp L a; }
+run_method_m() { local a=(--extractor-args "youtube:player_client=visionos"); run_ytdlp M a; }
 run_method_g() { run_ytdlp G ""; }
 run_method_e() { local a=(--extractor-args "youtube:player_client=mweb" --user-agent "$MOBILE_UA"); run_ytdlp E a; }
 
@@ -350,6 +354,8 @@ for m in "${METHOD_ORDER[@]}"; do
     log_step "Method ${m}: ${METHOD_LABEL[$m]}"
     case "$m" in
         D) run_method_d ;;
+        L) run_method_l ;;
+        M) run_method_m ;;
         C) run_method_c ;;
         G) run_method_g ;;
         E) run_method_e ;;

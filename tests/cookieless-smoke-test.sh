@@ -11,7 +11,7 @@
 # ║                                                                              ║
 # ║  Locks:                                                                     ║
 # ║   1. the tested matrix covers every COOKIELESS method in record-stream.sh    ║
-# ║      (A+B need a cookie jar; they are not cookieless by definition)          ║
+# ║      (A+B+N need a cookie jar; they are not cookieless by definition)        ║
 # ║   2. each method drives the same flags the recorder uses                     ║
 # ║   3. a method only PASSes on real pixels (size + height), not on "downloaded"║
 # ║   4. MIN_PASS decides the verdict, and the count is no longer hardcoded      ║
@@ -33,9 +33,9 @@ export BROWSER_ASSIST=off          # Method K is exercised separately below
 
 # ── 1: matrix parity with the recorder ─────────────────────────────────────
 echo "── 1: every cookieless recorder method is exercised ──"
-# Cookieless = every record_method_* except A and B (cookie-jar methods).
+# Cookieless = every record_method_* except A, B and N (cookie-jar methods).
 RECORDER=$(grep -oE '^record_method_[a-z]' "$ROOT/scripts/record-stream.sh" | sed 's/record_method_//' \
-    | grep -vE '^[ab]$' | tr 'a-z' 'A-Z' | sort | tr '\n' ' ')
+    | grep -vE '^[abn]$' | tr 'a-z' 'A-Z' | sort | tr '\n' ' ')
 SMOKE_LIST=$(bash "$SMOKE" --list | cut -f1 | tr 'a-z' 'A-Z' | sort | tr '\n' ' ')
 if [[ "$RECORDER" == "$SMOKE_LIST" ]]; then
     ok "matrix matches record-stream.sh: $SMOKE_LIST"
@@ -44,12 +44,12 @@ else
     echo "       recorder: $RECORDER"
     echo "       smoke:    $SMOKE_LIST"
 fi
-for m in A B; do
+for m in A B N; do
     if bash "$SMOKE" --list | cut -f1 | grep -qx "$m"; then
         bad "method $m (cookie-based) is listed as cookieless"
     fi
 done
-ok "A/B (cookie-jar methods) excluded"
+ok "A/B/N (cookie-jar methods) excluded"
 
 # ── 2: per-method flags match the recorder ─────────────────────────────────
 echo "── 2: each method drives the recorder's own flags ──"
@@ -60,6 +60,8 @@ expect_flag() {   # $1=method $2=needle $3=description
 }
 expect_flag D 'youtube:player_client=android_vr' 'android_vr player client'
 expect_flag C 'youtube:player_client=mediaconnect' 'mediaconnect player client'
+expect_flag L 'youtube:player_client=tv_samsung' 'tv_samsung player client'
+expect_flag M 'youtube:player_client=visionos' 'visionos player client'
 expect_flag E 'youtube:player_client=mweb' 'mweb player client'
 expect_flag E 'Android 14; Pixel 8' 'mobile user-agent'
 expect_flag J 'ffmpeg' 'ffmpeg pulls the slice'
@@ -118,7 +120,7 @@ echo "── 3: healthy toolchain passes (real bytes + height) ──"
 rm -rf "$TMP/out"; make_stubs 200000
 if run_smoke 4; then
     read -r P T <<< "$(python3 -c "import json;d=json.load(open('$TMP/result.json'));print(d['passed'], d['total'])" 2>/dev/null || echo '0 0')"
-    [[ "$P" -ge 7 ]] && ok "$P/$T methods passed (D,C,G,E,J,I,F)" || bad "only $P/$T passed with healthy tools"
+    [[ "$P" -ge 9 ]] && ok "$P/$T methods passed (D,L,M,C,G,E,J,I,F)" || bad "only $P/$T passed with healthy tools"
     grep -q "PASSED: $P / $T" "$TMP/run.log" && ok "summary reports the real counts (no hardcoded /5)" \
         || bad "summary counts are stale: $(grep -o 'PASSED:.*' "$TMP/run.log" | head -1)"
 else
@@ -133,7 +135,7 @@ if run_smoke 3; then
 else
     ok "undersized media rejected (guard on real pixels)"
     P=$(python3 -c "import json;print(json.load(open('$TMP/result.json'))['passed'])" 2>/dev/null || echo 0)
-    [[ "$P" == "2" ]] && ok "only the two streamlink probes passed (5 yt-dlp/ffmpeg methods failed)" \
+    [[ "$P" == "2" ]] && ok "only the two streamlink probes passed (7 yt-dlp/ffmpeg methods failed)" \
         || bad "unexpected pass count $P with tiny media"
     grep -q "RECORDER AT RISK" "$TMP/run.log" && ok "at-risk verdict emitted" || bad "no at-risk verdict"
 fi
@@ -153,14 +155,14 @@ fi
 
 echo "── 6: MIN_PASS is honoured (1 failing method still fails if min=3) ──"
 rm -rf "$TMP/out"; make_stubs 200000
-# break only streamlink -> 5 yt-dlp methods + J stay green
+# break only streamlink -> 6 yt-dlp methods + J stay green
 printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/bin/streamlink"; chmod +x "$TMP/bin/streamlink"
-if run_smoke 7; then
-    bad "MIN_PASS=7 passed with only 5 working methods"
+if run_smoke 8; then
+    bad "MIN_PASS=8 passed with only 7 working methods"
 else
-    ok "MIN_PASS=7 rejects 5 working methods"
+    ok "MIN_PASS=8 rejects 7 working methods"
 fi
-if run_smoke 2; then ok "the same run passes at MIN_PASS=2"; else bad "5 working methods failed MIN_PASS=2"; fi
+if run_smoke 2; then ok "the same run passes at MIN_PASS=2"; else bad "7 working methods failed MIN_PASS=2"; fi
 
 echo "── 7: required CDP failure cannot be hidden by other passing methods ──"
 rm -rf "$TMP/out"; make_stubs 200000

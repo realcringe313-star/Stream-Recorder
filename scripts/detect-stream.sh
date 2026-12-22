@@ -748,14 +748,14 @@ is_stream_still_live() {
         fi
     fi
 
-    # Method C: yt-dlp json check across resilient clients (android_vr/mediaconnect/web/mweb)
+    # Method C: yt-dlp json check across resilient clients (android_vr/mediaconnect/tv_samsung/visionos/mweb/web)
     local -a yt_cookies=()
     if [[ "${PUBLIC_STREAM_ONLY:-false}" != "true" ]] && [[ -f "${COOKIES_FILE:-cookies.txt}" ]] && [[ -s "${COOKIES_FILE:-cookies.txt}" ]]; then
         yt_cookies=(--cookies "${COOKIES_FILE:-cookies.txt}")
     fi
     if command -v yt-dlp >/dev/null 2>&1; then
         local client blob is_live live_status any_json=false
-        for client in android_vr mediaconnect mweb web; do
+        for client in android_vr mediaconnect tv_samsung visionos mweb web; do
             blob=$(timeout 25 yt-dlp --dump-json --no-download \
                 ${yt_cookies[@]+"${yt_cookies[@]}"} \
                 --user-agent "$user_agent" \

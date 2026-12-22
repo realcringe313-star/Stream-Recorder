@@ -56,9 +56,11 @@ CUSTOM_DURATION_MODE="${CUSTOM_DURATION_MODE:-false}"
 #   Set to "true" only if you NEVER want cookie-based methods to run.
 #
 #   HYBRID MODE (the default):
-#     • Cookieless methods (H ytarchive, I streamlink, D androidvr, C
-#       mediaconnect, G/E/F) run FIRST, fastest path, no cookie risk.
-#     • Cookie-based methods (A web_creator, B tv_embedded) run as a
+#     • Cookieless methods (H ytarchive, I streamlink, D androidvr, L
+#       tv_samsung, M visionos, C mediaconnect, G/E/F) run FIRST, fastest
+#       path, no cookie risk.
+#     • Cookie-based methods (A web_creator, B tv_embedded, N
+#       tv_downgraded/web) run as a
 #       fallback if the cookieless methods all bail. This is what catches
 #       sign-in-required / age-restricted / membership streams.
 #     • Stale cookies can't break a public-stream recording (cookieless
@@ -67,7 +69,7 @@ CUSTOM_DURATION_MODE="${CUSTOM_DURATION_MODE:-false}"
 #       stream WOqZf9Myz_c).
 #
 #   PURE COOKIELESS (PUBLIC_STREAM_ONLY=true):
-#     • Methods A/B + VOD-rescue cookie fallback all skipped
+#     • Methods A/B/N + VOD-rescue cookie fallback all skipped
 #     • Recommended only if you're certain ALL streams will be fully public
 # ─────────────────────────────────────────────────────────────────────────────
 PUBLIC_STREAM_ONLY="${PUBLIC_STREAM_ONLY:-false}"
@@ -113,6 +115,9 @@ method_meta() {
         record_method_h) echo "ytarchive|cookieless" ;;
         record_method_i) echo "streamlink (hardened)|cookieless" ;;
         record_method_j) echo "ffmpeg (HLS manifest)|cookieless" ;;
+        record_method_l) echo "yt-dlp (tv_samsung)|cookieless" ;;
+        record_method_m) echo "yt-dlp (visionos)|cookieless" ;;
+        record_method_n) echo "yt-dlp (tv_downgraded,web)|cookies" ;;
         record_method_k)
             if [[ "$(browser_mode 2>/dev/null || echo cdp)" == "uc" ]]; then
                 echo "SeleniumBase UC + yt-dlp|browser jar"
@@ -437,6 +442,114 @@ record_method_g() {
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
     
+    local status=${PIPESTATUS[0]}
+    [[ "$status" == "124" ]] && return 0
+    return "$status"
+}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  RECORDING METHODS L/M/N: yt-dlp's new default clients (added 2026-12-22)
+#  Additive only — every pre-existing method (incl. C mediaconnect and
+#  B tv_embedded) stays exactly as it was. Hybrid stays hybrid:
+#    L tv_samsung  — new logged-out default client, truly cookieless
+#    M visionos    — new logged-out default client, truly cookieless
+#    N cookies + tv_downgraded,web — new logged-in default pair, cookie-gated
+#    exactly like A/B (skipped in pure cookieless mode / unverified cookies)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+record_method_l() {
+    local video_url="$1"
+    local output_file="$2"
+
+    log_info "  Method L: TV Samsung player (cookieless, new yt-dlp default)"
+
+    local live_start_flag="--live-from-start"
+    [[ "$CUSTOM_DURATION_MODE" == "true" ]] && live_start_flag=""
+
+    timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --extractor-args "youtube:player_client=tv_samsung" \
+        --no-part \
+        --no-continue \
+        --no-check-certificates \
+        $live_start_flag \
+        --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
+        --fixup never \
+        -f "bestvideo+bestaudio/best" \
+        --merge-output-format mp4 \
+        -o "$output_file" \
+        "$video_url" 2>&1 | tail -5
+
+    local status=${PIPESTATUS[0]}
+    [[ "$status" == "124" ]] && return 0
+    return "$status"
+}
+
+record_method_m() {
+    local video_url="$1"
+    local output_file="$2"
+
+    log_info "  Method M: visionOS player (cookieless, new yt-dlp default)"
+
+    local live_start_flag="--live-from-start"
+    [[ "$CUSTOM_DURATION_MODE" == "true" ]] && live_start_flag=""
+
+    timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --extractor-args "youtube:player_client=visionos" \
+        --no-part \
+        --no-continue \
+        --no-check-certificates \
+        $live_start_flag \
+        --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
+        --fixup never \
+        -f "bestvideo+bestaudio/best" \
+        --merge-output-format mp4 \
+        -o "$output_file" \
+        "$video_url" 2>&1 | tail -5
+
+    local status=${PIPESTATUS[0]}
+    [[ "$status" == "124" ]] && return 0
+    return "$status"
+}
+
+record_method_n() {
+    local video_url="$1"
+    local output_file="$2"
+    local user_agent
+    user_agent=$(rotate_user_agent)
+
+    log_info "  Method N: Cookies + tv_downgraded/web players (new yt-dlp logged-in default)"
+
+    # Permanent cookieless mode for public streams (same contract as A/B)
+    if [[ "${PUBLIC_STREAM_ONLY:-false}" == "true" ]]; then
+        log_info "  Method N: Skipped (PUBLIC_STREAM_ONLY=true, cookieless permanent mode)"
+        return 1
+    fi
+
+    # Cookie methods are BONUS paths — verified-valid cookies only (see A).
+    if [[ "${COOKIE_STATUS:-}" != "valid" && "${COOKIE_STATUS:-}" != "valid_unverified" ]]; then
+        log_warn "  Cookies not verified (${COOKIE_STATUS:-missing}), skipping"
+        return 1
+    fi
+
+    local live_start_flag="--live-from-start"
+    [[ "$CUSTOM_DURATION_MODE" == "true" ]] && live_start_flag=""
+
+    timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --cookies "$COOKIES_FILE" \
+        --extractor-args "youtube:player_client=tv_downgraded,web" \
+        --user-agent "$user_agent" \
+        --no-part \
+        --no-continue \
+        --no-check-certificates \
+        $live_start_flag \
+        --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
+        --fixup never \
+        -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
+        --merge-output-format mp4 \
+        -o "$output_file" \
+        "$video_url" 2>&1 | tail -5
+
     local status=${PIPESTATUS[0]}
     [[ "$status" == "124" ]] && return 0
     return "$status"
@@ -1029,8 +1142,11 @@ attempt_recording() {
     # Verified 2026-06-14: android_vr + mediaconnect both return FULL 1080p
     # WITHOUT cookies. So we try the proven cookieless methods FIRST, this means
     # stale/expired YouTube cookies can NEVER block a public-stream recording.
-    # The cookie-based methods (A/B) run only AFTER, as a bonus for the rare
+    # The cookie-based methods (A/B/N) run only AFTER, as a bonus for the rare
     # members-only / age-restricted stream where cookies are actually required.
+    # 2026-12-22: L tv_samsung + M visionos (yt-dlp's new logged-out defaults)
+    # added after D, and N cookies+tv_downgraded/web after A/B. Additive only:
+    # nothing was removed, mediaconnect/tv_embedded stay in the cascade.
 
     # Methods are DATA: one row per method, "function-name|display-label".
     # The function name and its label travel together, so the label can never
@@ -1040,6 +1156,8 @@ attempt_recording() {
     # Order of this array IS the cascade order.
     local methods=(
         "record_method_d|D: Android VR (cookieless 1080p)"
+        "record_method_l|L: TV Samsung (cookieless, new default)"
+        "record_method_m|M: visionOS (cookieless, new default)"
         "record_method_c|C: mediaconnect (cookieless 1080p)"
         "record_method_g|G: Plain yt-dlp (default)"
         "record_method_e|E: Mobile Web"
@@ -1065,6 +1183,7 @@ attempt_recording() {
     local -a cookie_rows=(
         "record_method_a|A: Cookies+web_creator (bonus)"
         "record_method_b|B: Cookies+tv_embedded (bonus)"
+        "record_method_n|N: Cookies+tv_downgraded/web (bonus)"
     )
     if [[ "${COOKIES_FIRST:-false}" == "true" ]]; then
         methods=("${cookie_rows[@]}" ${methods[@]+"${methods[@]}"})
@@ -1560,6 +1679,9 @@ record_stream() {
             "ios|iOS (anonymous)"
             "mweb|Mobile Web (anonymous)"
             "web|Web (default client)"
+            "tv_samsung|TV Samsung (new default, anonymous)"
+            "visionos|visionOS (new default, anonymous)"
+            "tv_downgraded|TV Downgraded (new logged-in default)"
             "tv_embedded|TV Embedded (cookie-friendly)"
             "web_creator|Web Creator (alt client)"
         )

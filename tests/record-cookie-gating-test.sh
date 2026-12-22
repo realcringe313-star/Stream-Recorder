@@ -94,11 +94,19 @@ expect_present() {  # method status
     fi
 }
 
-METHODS="record_method_a record_method_b record_method_d record_method_e record_method_f record_method_g record_method_h record_method_i"
+METHODS="record_method_a record_method_b record_method_n record_method_d record_method_e record_method_f record_method_g record_method_h record_method_i"
 
 echo "== cookie-gating: unverified statuses must not send cookies =="
 for status in expired invalid missing; do
     for m in $METHODS; do
+        expect_none "$m" "$status"
+    done
+done
+
+echo
+echo "== cookie-gating: L/M are truly cookieless (never send cookies) =="
+for status in expired invalid missing valid valid_unverified; do
+    for m in record_method_l record_method_m; do
         expect_none "$m" "$status"
     done
 done

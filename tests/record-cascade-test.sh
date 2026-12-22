@@ -103,6 +103,8 @@ OUT=$(attempt_recording "https://youtu.be/TEST" 1 2>&1)
 RC=$?
 
 EXPECTED_ORDER="D: Android VR (cookieless 1080p)
+L: TV Samsung (cookieless, new default)
+M: visionOS (cookieless, new default)
 C: mediaconnect (cookieless 1080p)
 G: Plain yt-dlp (default)
 E: Mobile Web
@@ -112,17 +114,18 @@ I: streamlink hardened (cookieless, independent codebase)
 F: Streamlink (HLS, default flags)
 K: Real browser session (SeleniumBase cdp)
 A: Cookies+web_creator (bonus)
-B: Cookies+tv_embedded (bonus)"
+B: Cookies+tv_embedded (bonus)
+N: Cookies+tv_downgraded/web (bonus)"
 
 GOT="$(trying_lines "$OUT")"
 if [[ "$GOT" == "$EXPECTED_ORDER" ]]; then
-    ok "cascade order + labels match documented D,C,G,E,J,H,I,F,K,A,B (drift lock)"
+    ok "cascade order + labels match documented D,L,M,C,G,E,J,H,I,F,K,A,B,N (drift lock)"
 else
     bad "cascade order/labels differ"
     diff <(echo "$EXPECTED_ORDER") <(echo "$GOT") | head -10
 fi
-if [[ "$RC" == "1" ]] && echo "$OUT" | grep -q "All 11 methods failed"; then
-    ok "all-methods-fail returns 1 with 'All 11 methods failed'"
+if [[ "$RC" == "1" ]] && echo "$OUT" | grep -q "All 14 methods failed"; then
+    ok "all-methods-fail returns 1 with 'All 14 methods failed'"
 else
     bad "all-methods-fail path wrong (rc=$RC)"
 fi
@@ -139,7 +142,7 @@ else
     bad "streamlink-only run failed (rc=$RC)"
 fi
 if echo "$OUT" | grep -q "✅ Method I: streamlink hardened (cookieless, independent codebase) succeeded"; then
-    ok "cascade fell through D,C,G,E,J,H and stopped at I"
+    ok "cascade fell through D,L,M,C,G,E,J,H and stopped at I"
 else
     bad "cascade did not stop at method I"
 fi
@@ -172,8 +175,8 @@ export BROWSER_ASSIST=off
 export MOCK_SUCCEED_TOOL=none
 OUT=$(attempt_recording "https://youtu.be/TEST" 1 2>&1)
 RC=$?
-if [[ "$RC" == "1" ]] && echo "$OUT" | grep -q "All 10 methods failed"; then
-    ok "BROWSER_ASSIST=off: 10-method cascade preserved, K absent"
+if [[ "$RC" == "1" ]] && echo "$OUT" | grep -q "All 13 methods failed"; then
+    ok "BROWSER_ASSIST=off: 13-method cascade preserved, K absent"
 else
     bad "BROWSER_ASSIST=off run wrong (rc=$RC)"
 fi
@@ -195,14 +198,17 @@ else
 fi
 export BROWSER_ASSIST=auto
 
-# ── TEST 7: COOKIES_FIRST=true puts A,B at the head ahead of D..K ───────────
+# ── TEST 7: COOKIES_FIRST=true puts A,B,N at the head ahead of D..K ─────────
 reset_work
 export COOKIES_FIRST=true
 export MOCK_SUCCEED_TOOL=none
 OUT=$(attempt_recording "https://youtu.be/TEST" 1 2>&1)
 EXPECTED_COOKIES_FIRST="A: Cookies+web_creator (bonus)
 B: Cookies+tv_embedded (bonus)
+N: Cookies+tv_downgraded/web (bonus)
 D: Android VR (cookieless 1080p)
+L: TV Samsung (cookieless, new default)
+M: visionOS (cookieless, new default)
 C: mediaconnect (cookieless 1080p)
 G: Plain yt-dlp (default)
 E: Mobile Web
@@ -213,7 +219,7 @@ F: Streamlink (HLS, default flags)
 K: Real browser session (SeleniumBase cdp)"
 GOT_CF="$(trying_lines "$OUT")"
 if [[ "$GOT_CF" == "$EXPECTED_COOKIES_FIRST" ]]; then
-    ok "COOKIES_FIRST=true: A,B run first followed by D,C,G,E,J,H,I,F,K"
+    ok "COOKIES_FIRST=true: A,B,N run first followed by D,L,M,C,G,E,J,H,I,F,K"
 else
     bad "COOKIES_FIRST=true cascade order wrong"
     diff <(echo "$EXPECTED_COOKIES_FIRST") <(echo "$GOT_CF") | head -10
