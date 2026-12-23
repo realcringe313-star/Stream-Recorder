@@ -31,6 +31,7 @@ on:
     # stream window; any one of them can bootstrap the event-driven chain.
     - cron: "20 13 * * *"  # 6:20 PM PKT
     - cron: "20 15 * * *"  # 8:20 PM PKT
+    - cron: "50 15 * * *"  # 8:50 PM PKT, waits for the 9 PM window (2026-12-22 bootstrap gap)
     - cron: "20 17 * * *"  # 10:20 PM PKT
     - cron: "20 19 * * *"  # 12:20 AM PKT
     - cron: "20 21 * * *"  # 2:20 AM PKT
@@ -81,8 +82,18 @@ jobs:
             H=$(date -u +%-H)
 
             # 02:00-15:59 UTC = 7 AM-8:59 PM PKT. Stop; the recorder schedule
-            # itself is silent in this window too.
+            # itself is silent in this window too. Exception: a bootstrap run
+            # that starts in the last hour before 9 PM PKT waits for the window
+            # instead of exiting, because GitHub cron can drop/delay the slots
+            # that were supposed to start coverage (2026-12-22: no bootstrap
+            # or recorder schedule run appeared until Muse dispatched at
+            # 9:46 PM PKT).
             if (( H >= 2 && H < 16 )); then
+              if (( H == 15 )); then
+                echo "Before 9 PM PKT window — waiting for coverage start."
+                sleep 60
+                continue
+              fi
               echo "Daytime ($(( (H + 5) % 24 )):00 PKT) — night watch finished."
               break
             fi
