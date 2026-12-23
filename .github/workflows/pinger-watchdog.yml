@@ -84,6 +84,7 @@ jobs:
                       or .status == "pending")] | length
           ' 2>/dev/null) || ACTIVE="unknown"
           LATEST=$(printf '%s' "$RUNS_JSON" | jq -r '.workflow_runs[0].created_at // empty' 2>/dev/null || true)
+          LATEST_UPDATED=$(printf '%s' "$RUNS_JSON" | jq -r '.workflow_runs[0].updated_at // empty' 2>/dev/null || true)
 
           if [[ "$ACTIVE" =~ ^[1-9][0-9]*$ ]]; then
             AGE="active(${ACTIVE})"
@@ -106,9 +107,18 @@ jobs:
               ;;
             *)
               AGE_MIN="${AGE%m}"
-              if [[ "$AGE_MIN" =~ ^[0-9]+$ ]] && (( AGE_MIN > QUIET_MINUTES )); then
+              # Hourly rollover grace: recorder runs wait about an hour, so at
+              # handoff the latest run *started* ~61 min ago but *finished*
+              # seconds ago while night watch dispatches the next one. Alerting
+              # then spams Discord every hour despite continuous coverage.
+              # Only alert when the latest run also finished a while ago.
+              DONE_AGE_MIN=9999
+              if [[ -n "$LATEST_UPDATED" ]]; then
+                DONE_AGE_MIN=$(( ($(date +%s) - $(date -d "$LATEST_UPDATED" +%s 2>/dev/null || echo 0)) / 60 ))
+              fi
+              if [[ "$AGE_MIN" =~ ^[0-9]+$ ]] && (( AGE_MIN > QUIET_MINUTES && DONE_AGE_MIN > 10 )); then
                 ALERT="yes"
-                REASON="stream-recorder coverage LOST — no active run and the latest run started ${AGE_MIN} min ago (quiet window: ${QUIET_MINUTES})."
+                REASON="stream-recorder coverage LOST — no active run, latest run started ${AGE_MIN} min ago and finished ${DONE_AGE_MIN} min ago (quiet window: ${QUIET_MINUTES})."
               fi
               ;;
           esac
