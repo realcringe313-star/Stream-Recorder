@@ -719,6 +719,34 @@ record_method_h() {
     local status=${PIPESTATUS[0]}
     [[ "$status" == "124" ]] && return 0
 
+    # Salvage (2026-12-24 incident): ytarchive downloaded the whole stream
+    # but its final ffmpeg mux failed after the stream went private, leaving
+    # separate audio/video .ts tracks and a 0-byte segment. Mux those tracks
+    # ourselves instead of discarding a complete recording.
+    if [[ ! -s "$output_file" ]]; then
+        local vid="" aud="" f kinds
+        for f in "${base}"*.ts "${base}"*.mp4 "${base}"*.mkv "${base}"*.webm; do
+            [[ -f "$f" && -s "$f" && "$f" != "$output_file" ]] || continue
+            kinds=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f" 2>/dev/null | sort -u | tr '\n' ' ')
+            if [[ "$kinds" == *"video"* && "$kinds" == *"audio"* ]]; then
+                vid="$f"; aud=""; break
+            elif [[ "$kinds" == *"video"* ]]; then
+                [[ -z "$vid" || $(stat -c %s "$f") -gt $(stat -c %s "$vid") ]] && vid="$f"
+            elif [[ "$kinds" == *"audio"* ]]; then
+                [[ -z "$aud" || $(stat -c %s "$f") -gt $(stat -c %s "$aud") ]] && aud="$f"
+            fi
+        done
+        if [[ -n "$vid" && -n "$aud" ]]; then
+            log_warn "  Method H: ytarchive mux failed, salvaging separate tracks"
+            ffmpeg -y -v error -i "$vid" -i "$aud" -c copy -movflags +faststart "${output_file}.salvage.mp4" \
+                && mv "${output_file}.salvage.mp4" "$output_file" && return 0
+        elif [[ -n "$vid" ]]; then
+            log_warn "  Method H: salvaging ytarchive video track"
+            ffmpeg -y -v error -i "$vid" -c copy -movflags +faststart "${output_file}.salvage.mp4" \
+                && mv "${output_file}.salvage.mp4" "$output_file" && return 0
+        fi
+    fi
+
     # ytarchive sometimes writes to <base>.mp4 directly, sometimes to
     # <base>.f<itag>.mp4, try to find what it actually produced.
     if [[ ! -f "$output_file" ]]; then
