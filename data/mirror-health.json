@@ -1,10 +1,10 @@
 {
-  "updated_at": "2026-12-24T13:56:59Z",
+  "updated_at": "2026-12-24T22:58:06Z",
   "summary": {
     "total": 29,
     "healthy": 29,
     "degraded": 0,
-    "dead_links": 26,
+    "dead_links": 28,
     "unverifiable_links": 0
   },
   "recordings": [
@@ -121,8 +121,8 @@
     {
       "video_id": "ucG003FVdOI",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-11-09",
-      "alive": 5,
-      "dead": 2,
+      "alive": 6,
+      "dead": 1,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -134,7 +134,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "dead",
+        "vikingfile": "alive",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
@@ -363,15 +363,15 @@
     {
       "video_id": "YsaWlm-YVxY",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-09-13",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
       "fast_ok": true,
       "mirrors": {
         "archive": "alive",
-        "gofile": "alive",
+        "gofile": "dead",
         "pixeldrain": "alive",
         "mega": "alive",
         "github": "dead",
@@ -429,15 +429,15 @@
     {
       "video_id": "lZwdaI5i9MA",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-08-13",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
       "fast_ok": true,
       "mirrors": {
         "archive": "alive",
-        "gofile": "alive",
+        "gofile": "dead",
         "pixeldrain": "alive",
         "mega": "alive",
         "github": "dead",
@@ -517,15 +517,15 @@
     {
       "video_id": "PYkqrEBc_zY",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-06-18",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
       "fast_ok": true,
       "mirrors": {
         "archive": "alive",
-        "gofile": "alive",
+        "gofile": "dead",
         "pixeldrain": "alive",
         "mega": "alive",
         "github": "dead",
