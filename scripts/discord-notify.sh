@@ -814,7 +814,14 @@ notify_recording_failed() {
                 },
                 timestamp: $timestamp
             }]
-        }')
+        }
+        # Discord 400s on empty avatar/thumbnail/icon URLs (2026-12-24 alert lost)
+        | if .avatar_url == "" then del(.avatar_url) else . end
+        | .embeds |= map(
+            if .author.icon_url == "" then del(.author.icon_url) else . end
+            | if .footer.icon_url == "" then del(.footer.icon_url) else . end
+            | if (.thumbnail.url == "" or (.thumbnail.url | startswith("attachment://"))) then del(.thumbnail) else . end
+          )')
 
     send_discord_webhook "$payload" "reports"
 }

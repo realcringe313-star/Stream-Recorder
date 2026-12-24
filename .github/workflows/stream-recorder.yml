@@ -197,8 +197,17 @@ jobs:
           # install step under bash -e (this lost us a recording on 2026-06-26).
           sudo rm -f /tmp/ytarchive.zip || true
 
-          # Install yt-dlp PO token / nsig challenge solver
+          # Install yt-dlp PO token / nsig challenge solver.
+          # 2026-12-24: plugin was installed but its server never ran, so
+          # cookie methods got "No video formats found" on a public stream.
+          # Start the provider server (loopback only) and verify it answers.
           pip3 install --quiet bgutil-ytdlp-pot-provider 2>/dev/null || true
+          docker run --name bgutil-provider -d --init -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider >/dev/null 2>&1 || true
+          for i in 1 2 3 4 5; do curl -fsS --max-time 3 http://127.0.0.1:4416/ping >/dev/null 2>&1 && break; sleep 2; done
+          curl -fsS --max-time 3 http://127.0.0.1:4416/ping >/dev/null 2>&1 && echo "bgutil PO token server: up" || echo "::warning::bgutil PO token server not reachable"
+          # yt-dlp EJS n-challenge solver via Node (fixes "n challenge solving failed")
+          mkdir -p ~/.config/yt-dlp
+          printf '%s\n' '--js-runtimes node' '--remote-components ejs:github' > ~/.config/yt-dlp/config
 
           # Install streamlink and chat-downloader
           pip3 install --quiet streamlink chat-downloader
@@ -688,6 +697,20 @@ jobs:
             -d '{"ref":"main"}' && \
             log_ok "Retry dispatched, will start after this run finishes" || \
             log_warn "Failed to dispatch retry, next scheduled run (in 5 min) will retry"
+
+      # Preserve partial segments/chat on failure BEFORE cleanup deletes them
+      # (2026-12-24: complete ytarchive tracks were lost with the runner).
+      - name: "Upload partial recording on failure"
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: partial-recording-${{ github.run_id }}
+          path: |
+            /tmp/stream-recorder/**
+            *.mp4
+            *.ts
+          if-no-files-found: ignore
+          retention-days: 7
 
       # ─── 16. CLEANUP (ALWAYS RUNS) ───────────────────────────────────────
       - name: "Cleanup"
