@@ -1,25 +1,25 @@
 {
-  "updated_at": "2026-12-21T14:48:05.000Z",
+  "updated_at": "2026-12-26T12:49:08.000Z",
   "dry_run": false,
   "totals": {
-    "checked": 87,
-    "alive": 83,
-    "refreshed": 77,
-    "dead": 4,
+    "checked": 90,
+    "alive": 90,
+    "refreshed": 79,
+    "dead": 0,
     "discord_messages_edited": 0
   },
   "providers": {
     "gofile": {
-      "total": 29
+      "total": 30
     },
     "pixeldrain": {
-      "total": 29
+      "total": 30
     },
     "st0807": {
-      "total": 29
+      "total": 30
     },
     "vikingfile": {
-      "total": 29
+      "total": 30
     },
     "archive": {
       "permanent": true
