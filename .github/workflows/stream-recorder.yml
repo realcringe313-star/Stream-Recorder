@@ -613,6 +613,9 @@ jobs:
           VOD_MEGA_ACCOUNTS_JSON: ${{ secrets.VOD_MEGA_ACCOUNTS_JSON }}
           PASTEBIN_API_KEY: ${{ secrets.PASTEBIN_API_KEY }}
           VOD_MEGA_FOLDER: The_Muslim_Lantern_VODs
+          # Never auto-create MEGA accounts for the VOD backup; use the
+          # existing pool (secrets, else scripts/mega/accounts.csv fallback).
+          MEGA_AUTO_PROVISION: "false"
         run: bash scripts/vod-mega-backup.sh backup
 
       # ─── 11. SEND COMPLETE NOTIFICATION ─────────────────────────────────

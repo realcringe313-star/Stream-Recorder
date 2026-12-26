@@ -1511,6 +1511,33 @@ record_stream() {
         log_warn "No live chat capturer available (live_chat_recorder / chat-downloader), will try yt-dlp replay"
     fi
     
+    # ── Parallel REAL VOD capture (live-from-start) ─────────────────────────
+    # The streamer privates within seconds of ending, so grabbing the VOD
+    # after the stream loses the race (2026-12-26: grab at stream end was
+    # already private). Capture YouTube's own VOD in the background from
+    # recording start, while it is still live/public, in parallel with the
+    # main recording and chat. Real VOD only — never a recording copy.
+    # Launched once per video_id; post-stream grab stays as second chance.
+    local vod_backup_path="${RECORD_DIR}/vod_only_backup.mp4"
+    local vod_method_file="${RECORD_DIR}/method_logs/vod_grab_method.txt"
+    local vod_grab_log="${RECORD_DIR}/method_logs/vod_grab.log"
+    local vod_live_pid=""
+    local vod_grab_pid=""
+    if [[ -f "${SCRIPT_DIR}/vod-mega-backup.sh" && "${CUSTOM_DURATION_MODE:-false}" != "true" ]]; then
+        # shellcheck source=scripts/vod-mega-backup.sh
+        source "${SCRIPT_DIR}/vod-mega-backup.sh"
+        mkdir -p "${RECORD_DIR}/method_logs"
+        rm -f "$vod_backup_path" "$vod_method_file"
+        log_info "Launching parallel real-VOD capture (live-from-start) in background..."
+        (
+            if grab_vod_live_from_start "$video_url" "$vod_backup_path" >"$vod_grab_log" 2>&1; then
+                printf '%s' "${VOD_GRAB_METHOD:-yt-dlp}" > "$vod_method_file"
+            fi
+        ) &
+        vod_live_pid=$!
+        log_info "Parallel VOD capture started (PID: $vod_live_pid)"
+    fi
+
     # ── Recording Loop ───────────────────────────────────────────────────────
     local max_attempts="${MAX_RECORD_ATTEMPTS:-5}"
     local attempt=1
@@ -1589,25 +1616,28 @@ record_stream() {
     # ── Check Results ────────────────────────────────────────────────────────
     log_separator
 
-    # ── Parallel zero-delay VOD grab ─────────────────────────────────────────
-    # Launch VOD capture immediately as the recording loop finishes — BEFORE
-    # chat shutdown, chat replay fetch, and ffmpeg segment merging — so we race
-    # the streamer's Private button with zero extra delay.
-    local vod_backup_path="${RECORD_DIR}/vod_only_backup.mp4"
-    local vod_method_file="${RECORD_DIR}/method_logs/vod_grab_method.txt"
-    local vod_grab_log="${RECORD_DIR}/method_logs/vod_grab.log"
-    local vod_grab_pid=""
+    # ── VOD second chance (zero-delay post-stream grab) ─────────────────────
+    # The parallel live-from-start capture launched at recording start is
+    # the primary real-VOD path. Only if it already finished without a
+    # valid VOD do we launch the post-stream grab here, immediately as the
+    # recording loop finishes — BEFORE chat shutdown/merge — racing the
+    # streamer's Private button with zero extra delay. If the parallel
+    # capture is still running (finishing its merge), it is reaped with a
+    # bounded wait in the completeness section below.
     if [[ -f "${SCRIPT_DIR}/vod-mega-backup.sh" && "${CUSTOM_DURATION_MODE:-false}" != "true" ]]; then
-        # shellcheck source=scripts/vod-mega-backup.sh
-        source "${SCRIPT_DIR}/vod-mega-backup.sh"
-        rm -f "$vod_backup_path" "$vod_method_file"
-        log_info "Launching parallel zero-delay VOD grab in background..."
-        (
-            if grab_vod_fast "$video_url" "$vod_backup_path" >"$vod_grab_log" 2>&1; then
-                printf '%s' "${VOD_GRAB_METHOD:-yt-dlp}" > "$vod_method_file"
-            fi
-        ) &
-        vod_grab_pid=$!
+        if [[ -n "$vod_live_pid" ]] && kill -0 "$vod_live_pid" 2>/dev/null; then
+            log_info "Parallel VOD capture still running (PID: $vod_live_pid), will reap after merge"
+        elif vod_file_valid "$vod_backup_path"; then
+            log_ok "Parallel real-VOD capture already saved the VOD"
+        else
+            log_info "Parallel VOD capture missed; launching zero-delay post-stream VOD grab..."
+            (
+                if grab_vod_fast "$video_url" "$vod_backup_path" >>"$vod_grab_log" 2>&1; then
+                    printf '%s' "${VOD_GRAB_METHOD:-yt-dlp}" > "$vod_method_file"
+                fi
+            ) &
+            vod_grab_pid=$!
+        fi
     fi
     
     # Stop live chat capturer gracefully
@@ -1658,6 +1688,21 @@ record_stream() {
         fi
         log_warn "No chat log captured, ${chat_reason}"
         set_env "RECORD_CHAT_REASON" "$chat_reason"
+    fi
+
+    # If every live method failed but the parallel real-VOD capture
+    # succeeded, the real VOD itself becomes the recording — no need to
+    # race the Private button again in the rescue below.
+    if [[ ${#RECORDED_FILES[@]} -eq 0 && -f "${SCRIPT_DIR}/vod-mega-backup.sh" && "${CUSTOM_DURATION_MODE:-false}" != "true" ]]; then
+        vod_file_valid "$vod_backup_path" || salvage_vod_tracks "$vod_backup_path" || true
+        if vod_file_valid "$vod_backup_path"; then
+            local vod_segment="${RECORD_DIR}/vod_live_from_start.mp4"
+            cp -f "$vod_backup_path" "$vod_segment"
+            RECORDED_FILES+=("$vod_segment")
+            [[ -s "$vod_method_file" ]] && VOD_GRAB_METHOD="$(cat "$vod_method_file" 2>/dev/null || true)"
+            _note_recording_method "Real VOD (parallel live-from-start): ${VOD_GRAB_METHOD:-yt-dlp}" "yt-dlp (live VOD)" "auto"
+            log_ok "Live methods failed, but parallel real-VOD capture saved the stream"
+        fi
     fi
 
     if [[ ${#RECORDED_FILES[@]} -eq 0 ]]; then
@@ -1832,25 +1877,50 @@ record_stream() {
 
     # ── Chat-span completeness check + parallel VOD backup/rescue result ────
     # Trust live chat span as the ground-truth duration standard. Reap the
-    # background VOD grab started before chat/merge; if it missed and the
-    # capture is partial, do one fast immediate retry.
+    # parallel live-from-start VOD capture (bounded wait, then salvage its
+    # tracks if the merge died at privating); the post-stream grab is the
+    # second chance if the parallel capture missed.
     if [[ -f "${SCRIPT_DIR}/vod-mega-backup.sh" && "${CUSTOM_DURATION_MODE:-false}" != "true" ]]; then
-        if [[ -n "$vod_grab_pid" ]]; then
-            log_info "Waiting for parallel VOD grab (PID: ${vod_grab_pid})..."
-            wait "$vod_grab_pid" 2>/dev/null || true
-            [[ -s "$vod_method_file" ]] && VOD_GRAB_METHOD="$(cat "$vod_method_file" 2>/dev/null || true)"
-            [[ -s "$vod_grab_log" ]] && tail -5 "$vod_grab_log" 2>/dev/null || true
+        if [[ -n "$vod_live_pid" ]] && kill -0 "$vod_live_pid" 2>/dev/null; then
+            log_info "Waiting for parallel VOD capture to finish (PID: ${vod_live_pid}, max ${VOD_LIVE_WAIT_SEC:-900}s)..."
+            local vod_waited=0
+            while kill -0 "$vod_live_pid" 2>/dev/null && (( vod_waited < ${VOD_LIVE_WAIT_SEC:-900} )); do
+                sleep 5
+                vod_waited=$((vod_waited + 5))
+            done
+            if kill -0 "$vod_live_pid" 2>/dev/null; then
+                log_warn "Parallel VOD capture still running after ${vod_waited}s; stopping it and salvaging tracks"
+                kill -TERM "$vod_live_pid" 2>/dev/null || true
+                sleep 10
+                kill -9 "$vod_live_pid" 2>/dev/null || true
+            fi
+            wait "$vod_live_pid" 2>/dev/null || true
         fi
+        if [[ -n "$vod_grab_pid" ]]; then
+            log_info "Waiting for post-stream VOD grab (PID: ${vod_grab_pid})..."
+            wait "$vod_grab_pid" 2>/dev/null || true
+        fi
+        [[ -s "$vod_method_file" ]] && VOD_GRAB_METHOD="$(cat "$vod_method_file" 2>/dev/null || true)"
+        [[ -s "$vod_grab_log" ]] && tail -5 "$vod_grab_log" 2>/dev/null || true
+
+        # Merge may have died when the stream went private: salvage tracks.
+        vod_file_valid "$vod_backup_path" || salvage_vod_tracks "$vod_backup_path" || true
 
         check_partial_against_chat "$raw_output" "$chat_output" "$chat_jsonl" || true
 
-        if [[ ! -s "$vod_backup_path" && "${RECORD_IS_PARTIAL:-false}" == "true" ]]; then
-            # Fast second retry (no 60s wait) right before flagging partial.
-            sleep 3
-            grab_vod_fast "$video_url" "$vod_backup_path" || true
+        if ! vod_file_valid "$vod_backup_path" && [[ -z "$vod_grab_pid" ]]; then
+            # Second chance: post-stream grab (also covers the partial
+            # retry). Real VOD only, never a recording copy. Skipped when
+            # the zero-delay grab already ran at recording-loop end.
+            log_info "No valid real VOD yet; trying post-stream VOD grab as second chance..."
+            if grab_vod_fast "$video_url" "$vod_backup_path"; then
+                printf '%s' "${VOD_GRAB_METHOD:-yt-dlp}" > "$vod_method_file"
+            fi
+            vod_file_valid "$vod_backup_path" || salvage_vod_tracks "$vod_backup_path" || true
         fi
 
-        if [[ -s "$vod_backup_path" ]]; then
+        if vod_file_valid "$vod_backup_path"; then
+            log_ok "Real VOD saved for MEGA collection: $(format_size "$(get_file_size "$vod_backup_path")") via ${VOD_GRAB_METHOD:-yt-dlp}"
             set_env "VOD_BACKUP_FILE" "$vod_backup_path"
             if [[ "${RECORD_IS_PARTIAL:-false}" == "true" ]]; then
                 local vod_len live_len
