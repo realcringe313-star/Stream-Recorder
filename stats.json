@@ -1,22 +1,22 @@
 {
-  "total_streams": 30,
-  "total_hours": 65.10,
-  "total_gb": 14.39,
-  "avg_duration_hours": 2.17,
+  "total_streams": 31,
+  "total_hours": 67.21,
+  "total_gb": 14.77,
+  "avg_duration_hours": 2.16,
   "sources": {
-    "archive": 29,
-    "mega": 29,
-    "pixel": 29,
-    "gofile": 29,
-    "st0807": 29,
-    "vikingfile": 29
+    "archive": 30,
+    "mega": 30,
+    "pixel": 30,
+    "gofile": 30,
+    "st0807": 30,
+    "vikingfile": 30
   },
   "last_stream": {
-    "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-12-26",
+    "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-12-27",
     "channel": "The Muslim Lantern",
-    "date": "2026-12-26 05:01:27 AM PKT",
-    "duration": "02:41:02",
-    "size_gb": 0.5190
+    "date": "2026-12-27 03:06:08 AM PKT",
+    "duration": "02:06:49",
+    "size_gb": 0.3796
   },
-  "updated_at": "2026-12-26T00:01:27.000Z"
+  "updated_at": "2026-12-26T22:06:08.000Z"
 }
