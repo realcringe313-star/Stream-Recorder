@@ -22,6 +22,10 @@ export PUBLIC_STREAM_ONLY=false
 export MOCK_MODE_FILE="$FIX/mode"
 export MOCK_ARGS_LOG="$FIX/yt-dlp-args.log"
 export MOCK_COUNT_FILE="$FIX/count"
+export MOCK_FIX="$FIX"
+export VOD_RACE_POLL_SEC=1
+export VOD_RACE_DECIDE_SEC=15
+export VOD_RACE_WIN_BYTES=10
 echo success > "$MOCK_MODE_FILE"
 echo 0 > "$MOCK_COUNT_FILE"
 : > "$MOCK_ARGS_LOG"
@@ -43,7 +47,19 @@ for a in "$@"; do
   [[ "$prev" == "-o" ]] && out="$a"
   prev="$a"
 done
+client=""
+for a in "$@"; do
+  case "$a" in *player_client=*) client="${a##*player_client=}" ;; esac
+done
 case "$mode" in
+  race)
+    if [[ "$client" == "tv_downgraded" ]]; then
+      printf 'real-vod-bytes-0123456789' > "$out"
+      exit 0
+    fi
+    echo $$ > "$MOCK_FIX/loser-$client.pid"
+    sleep 60
+    exit 1 ;;
   success)
     printf 'real-vod-bytes-0123456789' > "$out"
     exit 0 ;;
@@ -67,6 +83,8 @@ cat > "$FIX/bin/ffprobe" <<'EOF'
 args="$*"
 if [[ "$args" == *"format=duration"* ]]; then
   echo "3600.0"
+elif [[ "$args" == *"complete"* ]]; then
+  printf 'video\naudio\n'
 elif [[ "$args" == *"f140"* ]]; then
   echo "audio"
 elif [[ "$args" == *"codec_type"* ]]; then
@@ -139,13 +157,52 @@ grep -q -- "--no-live-from-start" "$MOCK_ARGS_LOG" \
     && ok "post-stream grab uses --no-live-from-start" \
     || bad "--no-live-from-start missing from post-stream args"
 
-echo "── 5: wiring + no recording-copy fallback ──"
-launch_line=$(grep -n "grab_vod_live_from_start" "$ROOT/scripts/record-stream.sh" | head -1 | cut -d: -f1)
-loop_line=$(grep -n "Recording Loop" "$ROOT/scripts/record-stream.sh" | head -1 | cut -d: -f1)
-if [[ -n "$launch_line" && -n "$loop_line" ]] && (( launch_line < loop_line )); then
-    ok "parallel VOD capture launches before the recording loop (line $launch_line < $loop_line)"
+echo "── 5: client race, first healthy progress wins, losers killed ──"
+printf 'fake-cookies' > "$FIX/cookies.txt"
+export COOKIE_STATUS="valid"
+export COOKIES_FILE="$FIX/cookies.txt"
+echo race > "$MOCK_MODE_FILE"; echo 0 > "$MOCK_COUNT_FILE"; : > "$MOCK_ARGS_LOG"
+if grab_vod_live_from_start "https://www.youtube.com/watch?v=TESTVID1234" "$FIX/vod5.mp4" >/dev/null 2>&1 \
+   && vod_file_valid "$FIX/vod5.mp4"; then
+    ok "race winner saved the real VOD"
 else
-    bad "parallel VOD launch not before recording loop (launch=$launch_line loop=$loop_line)"
+    bad "race failed"
+fi
+[[ "${VOD_GRAB_METHOD:-}" == *"tv_downgraded"* ]] \
+    && ok "fastest healthy client won (${VOD_GRAB_METHOD})" \
+    || bad "wrong race winner: '${VOD_GRAB_METHOD:-}'"
+losers_dead=true
+for pf in "$FIX"/loser-*.pid; do
+    [[ -f "$pf" ]] || continue
+    if kill -0 "$(cat "$pf")" 2>/dev/null; then losers_dead=false; fi
+done
+[[ "$losers_dead" == "true" ]] \
+    && ok "losing clients were killed" \
+    || bad "a losing client is still running"
+export COOKIE_STATUS=""
+
+echo "── 6: completeness verification ──"
+printf 'complete-vod-bytes-0123456789' > "$FIX/complete.mp4"
+[[ "$(vod_completeness "$FIX/complete.mp4" 3600)" == "ok" ]] \
+    && ok "both streams + full duration = ok" \
+    || bad "complete VOD not judged ok"
+[[ "$(vod_completeness "$FIX/complete.mp4" 4000)" == "partial" ]] \
+    && ok "duration short vs chat span = partial" \
+    || bad "short VOD not judged partial"
+[[ "$(vod_completeness "$FIX/vod1.mp4" 3600)" == "partial" ]] \
+    && ok "missing audio stream = partial" \
+    || bad "video-only VOD not judged partial"
+[[ "$(vod_completeness "$FIX/nope.mp4" 3600)" == "invalid" ]] \
+    && ok "missing file = invalid" \
+    || bad "missing file not judged invalid"
+
+echo "── 7: wiring + no recording-copy fallback ──"
+launch_line=$(grep -n "grab_vod_live_from_start" "$ROOT/scripts/record-stream.sh" | head -1 | cut -d: -f1)
+loop_line=$(grep -n "Pre-flight" "$ROOT/scripts/record-stream.sh" | head -1 | cut -d: -f1)
+if [[ -n "$launch_line" && -n "$loop_line" ]] && (( launch_line < loop_line )); then
+    ok "parallel VOD capture launches the second live is detected, before pre-flight (line $launch_line < $loop_line)"
+else
+    bad "parallel VOD launch not before pre-flight (launch=$launch_line loop=$loop_line)"
 fi
 if grep -q "RECORDING_RAW_FILE" "$ROOT/scripts/vod-mega-backup.sh"; then
     bad "vod-mega-backup.sh references the live recording (copy fallback must not exist)"

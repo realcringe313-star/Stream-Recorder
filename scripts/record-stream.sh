@@ -1409,6 +1409,34 @@ record_stream() {
     log_info "Browser   : $(browser_assist_mode) ($(browser_session_why_unavailable))"
     log_info "Started   : $(now_pkt)"
 
+    # ── Parallel REAL VOD capture (live-from-start) ─────────────────────────
+    # The streamer privates within seconds of ending, so grabbing the VOD
+    # after the stream loses the race (2026-12-26: grab at stream end was
+    # already private). Capture YouTube's own VOD in the background from
+    # recording start, while it is still live/public, in parallel with the
+    # main recording and chat. Real VOD only — never a recording copy.
+    # Launched once per video_id; post-stream grab stays as second chance.
+    local vod_backup_path="${RECORD_DIR}/vod_only_backup.mp4"
+    local vod_method_file="${RECORD_DIR}/method_logs/vod_grab_method.txt"
+    local vod_grab_log="${RECORD_DIR}/method_logs/vod_grab.log"
+    local vod_live_pid=""
+    local vod_grab_pid=""
+    if [[ -f "${SCRIPT_DIR}/vod-mega-backup.sh" && "${CUSTOM_DURATION_MODE:-false}" != "true" ]]; then
+        # shellcheck source=scripts/vod-mega-backup.sh
+        source "${SCRIPT_DIR}/vod-mega-backup.sh"
+        mkdir -p "${RECORD_DIR}/method_logs"
+        rm -f "$vod_backup_path" "$vod_method_file"
+        log_info "Launching parallel real-VOD capture (live-from-start) in background..."
+        (
+            if grab_vod_live_from_start "$video_url" "$vod_backup_path" >"$vod_grab_log" 2>&1; then
+                printf '%s' "${VOD_GRAB_METHOD:-yt-dlp}" > "$vod_method_file"
+            fi
+        ) &
+        vod_live_pid=$!
+        log_info "Parallel VOD capture started (PID: $vod_live_pid)"
+    fi
+
+
     # v4: pre-flight liveness check, race-condition guard for streams that
     # end between detection and recording (this lost HbS5TF1atFU).
     log_step "Pre-flight: verifying stream is still live..."
@@ -1511,33 +1539,6 @@ record_stream() {
         log_warn "No live chat capturer available (live_chat_recorder / chat-downloader), will try yt-dlp replay"
     fi
     
-    # ── Parallel REAL VOD capture (live-from-start) ─────────────────────────
-    # The streamer privates within seconds of ending, so grabbing the VOD
-    # after the stream loses the race (2026-12-26: grab at stream end was
-    # already private). Capture YouTube's own VOD in the background from
-    # recording start, while it is still live/public, in parallel with the
-    # main recording and chat. Real VOD only — never a recording copy.
-    # Launched once per video_id; post-stream grab stays as second chance.
-    local vod_backup_path="${RECORD_DIR}/vod_only_backup.mp4"
-    local vod_method_file="${RECORD_DIR}/method_logs/vod_grab_method.txt"
-    local vod_grab_log="${RECORD_DIR}/method_logs/vod_grab.log"
-    local vod_live_pid=""
-    local vod_grab_pid=""
-    if [[ -f "${SCRIPT_DIR}/vod-mega-backup.sh" && "${CUSTOM_DURATION_MODE:-false}" != "true" ]]; then
-        # shellcheck source=scripts/vod-mega-backup.sh
-        source "${SCRIPT_DIR}/vod-mega-backup.sh"
-        mkdir -p "${RECORD_DIR}/method_logs"
-        rm -f "$vod_backup_path" "$vod_method_file"
-        log_info "Launching parallel real-VOD capture (live-from-start) in background..."
-        (
-            if grab_vod_live_from_start "$video_url" "$vod_backup_path" >"$vod_grab_log" 2>&1; then
-                printf '%s' "${VOD_GRAB_METHOD:-yt-dlp}" > "$vod_method_file"
-            fi
-        ) &
-        vod_live_pid=$!
-        log_info "Parallel VOD capture started (PID: $vod_live_pid)"
-    fi
-
     # ── Recording Loop ───────────────────────────────────────────────────────
     local max_attempts="${MAX_RECORD_ATTEMPTS:-5}"
     local attempt=1

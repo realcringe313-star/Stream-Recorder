@@ -218,13 +218,51 @@ salvage_vod_tracks() {
     return 1
 }
 
+# Completeness verdict for a captured real VOD: echoes ok|partial|invalid.
+# ok = valid size, both audio+video streams, and duration within tolerance
+# of the expected stream/chat span when one is known ($2, seconds).
+vod_completeness() {
+    local file="$1"
+    local expected_sec="${2:-0}"
+    vod_file_valid "$file" || { echo invalid; return 0; }
+    if command -v ffprobe >/dev/null 2>&1; then
+        local kinds
+        kinds=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$file" 2>/dev/null | sort -u | tr '\n' ' ')
+        if [[ "$kinds" != *"video"* || "$kinds" != *"audio"* ]]; then
+            echo partial; return 0
+        fi
+        if [[ "$expected_sec" =~ ^[0-9]+$ ]] && (( expected_sec > 0 )); then
+            local dur
+            dur=$(_video_duration_sec "$file")
+            if (( dur + ${PARTIAL_TOLERANCE_SEC:-120} < expected_sec )); then
+                echo partial; return 0
+            fi
+        fi
+    fi
+    echo ok
+}
+
+# Total downloaded bytes for one race attempt (merged file + its tracks).
+_vod_attempt_bytes() {
+    local attempt_file="$1"
+    local base="${attempt_file%.mp4}"
+    local total=0 f
+    for f in "$attempt_file" "${base}".f* "${base}".part; do
+        [[ -f "$f" ]] && total=$((total + $(get_file_size "$f")))
+    done
+    echo "$total"
+}
+
 # REAL VOD capture WHILE the stream is still live/public (2026-12-26).
 # Post-stream grabbing loses the race: the streamer privates within
 # seconds of ending, so a grab launched at stream end is already too
-# late. This runs in the background from recording start with
-# --live-from-start, downloading YouTube's own VOD from the beginning
-# and following it live; when the stream ends the file is already here.
-# This is the real VOD, never a copy of the live recording.
+# late. This runs in the background from the second live is detected,
+# downloading YouTube's own VOD from the beginning and following it
+# live; when the stream ends the file is already here. Several proven
+# clients race in parallel, first healthy progress wins and losers are
+# killed, so one bot-walled/slow client cannot waste the live window.
+# If the winner dies mid-live, another race round continues while the
+# stream is still public. Real VOD only, never a recording copy.
 grab_vod_live_from_start() {
     local video_url="$1"
     local output_file="$2"
@@ -244,49 +282,127 @@ grab_vod_live_from_start() {
     local cookie_mode="none"
     (( ${#cookie_args[@]} > 0 )) && cookie_mode="cookies"
 
+    local -a rows=()
+    mapfile -t rows < <(_vod_attempt_rows "$cookie_mode")
     local base="${output_file%.mp4}"
-    local row auth client label idx=0
-    local -a extra=()
-    while IFS='|' read -r auth client label; do
-        [[ -n "$client" ]] || continue
-        idx=$((idx + 1))
-        extra=()
-        [[ "$auth" == "cookies" ]] && extra=("${cookie_args[@]}")
-        local attempt_file="${base}.live${idx}.mp4"
-        log_info "  VOD live-from-start capture: trying ${label} (parallel, real VOD)..."
-        # Bounded fragments so the parallel VOD never starves the main
-        # recording/chat; generous timeout covers a full-length stream.
-        if timeout "${VOD_LIVE_TIMEOUT:-23400}" yt-dlp \
-            ${extra[@]+"${extra[@]}"} \
-            --extractor-args "youtube:player_client=${client}" \
-            --socket-timeout 30 \
-            --retries 10 \
-            --fragment-retries 10 \
-            --no-check-certificates \
-            --live-from-start \
-            --concurrent-fragments "${VOD_CONCURRENT_FRAGMENTS:-2}" \
-            --fixup never \
-            -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
-            --merge-output-format mp4 \
-            -o "$attempt_file" \
-            "$video_url" >/dev/null 2>&1; then
-            if vod_file_valid "$attempt_file"; then
-                mv -f "$attempt_file" "$output_file"
-                VOD_GRAB_METHOD="live-from-start ${label}"
-                log_ok "  VOD live-from-start SUCCESS (${label}): $(format_size "$(get_file_size "$output_file")")"
+    local race_n="${VOD_RACE_CLIENTS:-3}"
+    local rounds="${VOD_RACE_ROUNDS:-3}"
+    local poll_sec="${VOD_RACE_POLL_SEC:-5}"
+    local decide_sec="${VOD_RACE_DECIDE_SEC:-180}"
+    local win_bytes="${VOD_RACE_WIN_BYTES:-5000000}"
+
+    local round start_idx i row auth client label
+    for (( round=1; round<=rounds; round++ )); do
+        start_idx=$((round - 1))
+        local -a pids=() labels=() files=() prev_bytes=()
+        for (( i=0; i<race_n; i++ )); do
+            local ridx=$((start_idx + i))
+            (( ridx < ${#rows[@]} )) || break
+            row="${rows[$ridx]}"
+            IFS='|' read -r auth client label <<< "$row"
+            local -a extra=()
+            [[ "$auth" == "cookies" ]] && extra=("${cookie_args[@]}")
+            local attempt_file="${base}.live$((ridx + 1)).mp4"
+            log_info "  VOD race round ${round}: launching ${label} (live-from-start, real VOD)..."
+            # Bounded fragments so the race never starves main recording/chat.
+            setsid timeout "${VOD_LIVE_TIMEOUT:-23400}" yt-dlp \
+                ${extra[@]+"${extra[@]}"} \
+                --extractor-args "youtube:player_client=${client}" \
+                --socket-timeout 30 \
+                --retries 10 \
+                --fragment-retries 10 \
+                --no-check-certificates \
+                --live-from-start \
+                --concurrent-fragments "${VOD_CONCURRENT_FRAGMENTS:-2}" \
+                --fixup never \
+                -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
+                --merge-output-format mp4 \
+                -o "$attempt_file" \
+                "$video_url" >/dev/null 2>&1 &
+            pids+=($!)
+            labels+=("$label")
+            files+=("$attempt_file")
+            prev_bytes+=(0)
+        done
+        (( ${#pids[@]} > 0 )) || break
+
+        # First healthy progress wins: bytes past the threshold and growing,
+        # or a finished valid file. Decide fast, kill losers immediately.
+        local winner=-1 waited=0 alive=0 bytes
+        while (( waited < decide_sec )); do
+            sleep "$poll_sec"
+            waited=$((waited + poll_sec))
+            alive=0
+            for (( i=0; i<${#pids[@]}; i++ )); do
+                if kill -0 "${pids[$i]}" 2>/dev/null; then
+                    alive=$((alive + 1))
+                    bytes=$(_vod_attempt_bytes "${files[$i]}")
+                    if (( bytes >= win_bytes && bytes > prev_bytes[i] )); then
+                        winner=$i
+                        break
+                    fi
+                    prev_bytes[i]=$bytes
+                elif vod_file_valid "${files[$i]}"; then
+                    winner=$i
+                    break
+                fi
+            done
+            (( winner >= 0 )) && break
+            (( alive == 0 )) && break
+        done
+
+        if (( winner < 0 )); then
+            # Nobody crossed the threshold in time: keep the furthest-along
+            # live attempt, kill the rest. All-zero means all bot-walled.
+            local best_bytes=0
+            for (( i=0; i<${#pids[@]}; i++ )); do
+                kill -0 "${pids[$i]}" 2>/dev/null || continue
+                bytes=$(_vod_attempt_bytes "${files[$i]}")
+                if (( bytes > best_bytes )); then
+                    best_bytes=$bytes
+                    winner=$i
+                fi
+            done
+        fi
+
+        if (( winner < 0 )); then
+            for (( i=0; i<${#pids[@]}; i++ )); do
+                kill -TERM -- "-${pids[$i]}" 2>/dev/null || kill -TERM "${pids[$i]}" 2>/dev/null || true
+            done
+            for (( i=0; i<${#pids[@]}; i++ )); do wait "${pids[$i]}" 2>/dev/null || true; done
+            if salvage_vod_tracks "$output_file"; then
+                VOD_GRAB_METHOD="live-from-start race round ${round} (salvaged tracks)"
                 return 0
             fi
+            log_warn "  VOD race round ${round}: no client made progress, next round"
+            continue
         fi
-        # Merge may have died when the stream went private: salvage the
-        # tracks this attempt already downloaded before trying next client.
-        if salvage_vod_tracks "$output_file"; then
-            VOD_GRAB_METHOD="live-from-start ${label} (salvaged tracks)"
+
+        log_ok "  VOD race winner: ${labels[$winner]} (round ${round}); killing losers"
+        for (( i=0; i<${#pids[@]}; i++ )); do
+            (( i == winner )) && continue
+            kill -TERM -- "-${pids[$i]}" 2>/dev/null || kill -TERM "${pids[$i]}" 2>/dev/null || true
+        done
+        for (( i=0; i<${#pids[@]}; i++ )); do
+            (( i == winner )) && continue
+            wait "${pids[$i]}" 2>/dev/null || true
+        done
+
+        wait "${pids[$winner]}" 2>/dev/null || true
+        if vod_file_valid "${files[$winner]}"; then
+            mv -f "${files[$winner]}" "$output_file"
+            VOD_GRAB_METHOD="live-from-start ${labels[$winner]}"
+            log_ok "  VOD live-from-start SUCCESS (${labels[$winner]}): $(format_size "$(get_file_size "$output_file")"), completeness=$(vod_completeness "$output_file" "${RECORD_CHAT_SPAN_SEC:-0}")"
             return 0
         fi
-        log_warn "  VOD live-from-start: ${label} did not produce a valid VOD, trying next client"
-    done < <(_vod_attempt_rows "$cookie_mode")
+        if salvage_vod_tracks "$output_file"; then
+            VOD_GRAB_METHOD="live-from-start ${labels[$winner]} (salvaged tracks)"
+            return 0
+        fi
+        log_warn "  VOD race winner ${labels[$winner]} died without a valid VOD; continuation round while still public"
+    done
 
-    log_warn "  VOD live-from-start capture failed on all clients (post-stream grab remains as second chance)"
+    log_warn "  VOD live-from-start capture failed (post-stream grab remains as second chance)"
     return 1
 }
 
@@ -541,6 +657,23 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
                 done
             fi
             if vod_file_valid "$vod_tmp"; then
+                # Completeness gate before MEGA upload: both streams and
+                # duration vs chat span. If partial, one post-stream grab
+                # attempt for a longer real VOD; keep whichever is longer,
+                # upload the best real VOD either way (never discard).
+                verdict=$(vod_completeness "$vod_tmp" "${RECORD_CHAT_SPAN_SEC:-0}")
+                log_info "VOD completeness before MEGA upload: ${verdict} (duration $(_video_duration_sec "$vod_tmp")s, chat span ${RECORD_CHAT_SPAN_SEC:-0}s, $(format_size "$(get_file_size "$vod_tmp")"))"
+                if [[ "$verdict" == "partial" ]]; then
+                    vod_alt="${vod_tmp%.mp4}.postgrab.mp4"
+                    if grab_vod_fast "$url" "$vod_alt" && vod_file_valid "$vod_alt" \
+                        && (( $(_video_duration_sec "$vod_alt") > $(_video_duration_sec "$vod_tmp") )); then
+                        mv -f "$vod_alt" "$vod_tmp"
+                        log_ok "Post-stream grab produced a longer real VOD; using it for MEGA collection"
+                    else
+                        rm -f "$vod_alt"
+                        log_warn "VOD is partial and post-stream grab could not beat it; uploading best real VOD anyway"
+                    fi
+                fi
                 upload_vod_only_mega "$vod_tmp" "$vid" "$title"
             else
                 log_warn "VOD backup: no VOD available for ${vid} (likely already private)"
