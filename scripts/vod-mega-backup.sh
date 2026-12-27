@@ -543,6 +543,156 @@ _update_vod_archive_index() {
     return 0
 }
 
+# Print "<email>\t<password>" for pool bucket megaN (accounts in the same
+# order generate_rclone_conf.py numbers them). Caller captures into vars;
+# credentials must never be logged.
+_vod_pool_account_creds() {
+    local bucket="$1" idx="${1#mega}"
+    [[ "$idx" =~ ^[0-9]+$ ]] || return 1
+    MEGA_ACCOUNTS_JSON="${VOD_MEGA_ACCOUNTS_JSON:-${MEGA_ACCOUNTS_JSON:-}}" \
+    python3 - "$idx" "$SCRIPT_DIR/mega/accounts.csv" <<'PY'
+import csv, json, os, sys
+from pathlib import Path
+idx = int(sys.argv[1]) - 1
+accounts = []
+raw = os.environ.get("MEGA_ACCOUNTS_JSON", "").strip()
+if raw:
+    data = json.loads(raw)
+    items = data.get("accounts", data) if isinstance(data, dict) else data
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict):
+            email = str(item.get("email") or item.get("Email") or "").strip()
+            pwd = str(item.get("password") or item.get("mega_password")
+                      or item.get("MEGA Password") or "").strip()
+            if email and pwd:
+                accounts.append((email, pwd))
+else:
+    p = Path(sys.argv[2])
+    if p.is_file():
+        with p.open(encoding="utf-8", newline="") as fh:
+            reader = csv.reader(fh)
+            next(reader, None)
+            for row in reader:
+                if len(row) >= 2:
+                    email = row[0].strip().strip('"')
+                    pwd = row[1].strip().strip('"')
+                    if email and pwd and "@" in email:
+                        accounts.append((email, pwd))
+seen, uniq = set(), []
+for email, pwd in accounts:
+    if email.lower() not in seen:
+        seen.add(email.lower())
+        uniq.append((email, pwd))
+if 0 <= idx < len(uniq):
+    print(f"{uniq[idx][0]}\t{uniq[idx][1]}")
+else:
+    sys.exit(1)
+PY
+}
+
+# Capture a public MEGA link for /<folder>/<name> in pool bucket megaN.
+# rclone's mega backend link often returns empty (2026-12-27: upload OK,
+# links empty), so fall back to MEGAcmd mega-export -a, the same path the
+# main recording upload uses successfully. Errors are logged, not hidden.
+_vod_capture_mega_link() {
+    local bucket="$1" remote_path="$2" link="" err=""
+    local folder_clean="${VOD_MEGA_FOLDER#/}"
+    local try
+    for try in 1 2 3; do
+        err=$(rclone --config "$VOD_RCLONE_CONF" link "${bucket}:${folder_clean}/${remote_path}" 2>&1 >/dev/null) || true
+        link=$(rclone --config "$VOD_RCLONE_CONF" link "${bucket}:${folder_clean}/${remote_path}" 2>/dev/null \
+            | grep -oE 'https://mega\.nz/[^[:space:]]+' | head -1 || true)
+        [[ -n "$link" ]] && { printf '%s' "$link"; return 0; }
+        (( try < 3 )) && sleep 5
+    done
+    log_warn "VOD MEGA link: rclone link empty for ${remote_path} (${err:0:160}); trying MEGAcmd export" >&2
+    if command -v mega-export >/dev/null 2>&1 && command -v mega-login >/dev/null 2>&1; then
+        local creds email pass exp_out
+        creds=$(_vod_pool_account_creds "$bucket") || creds=""
+        email="${creds%%$'\t'*}"
+        pass="${creds#*$'\t'}"
+        if [[ -n "$email" && -n "$pass" && "$email" != "$pass" ]]; then
+            mega-logout >/dev/null 2>&1 || true
+            if mega-login "$email" "$pass" >/dev/null 2>&1; then
+                exp_out=$(mega-export -a "/${folder_clean}/${remote_path}" 2>&1) || true
+                link=$(printf '%s' "$exp_out" | grep -oE 'https://mega\.nz/[^[:space:]]+' | head -1 || true)
+                mega-logout >/dev/null 2>&1 || true
+                [[ -n "$link" ]] && { printf '%s' "$link"; return 0; }
+                log_warn "VOD MEGA link: mega-export gave no link for ${remote_path}: ${exp_out:0:160}" >&2
+            else
+                log_warn "VOD MEGA link: MEGAcmd login failed for bucket ${bucket}" >&2
+            fi
+        else
+            log_warn "VOD MEGA link: no pool credentials found for bucket ${bucket}" >&2
+        fi
+    else
+        log_warn "VOD MEGA link: MEGAcmd not available for export fallback" >&2
+    fi
+    return 1
+}
+
+_build_vod_rclone_conf() {
+    local accounts_env="${VOD_MEGA_ACCOUNTS_JSON:-${MEGA_ACCOUNTS_JSON:-}}"
+    MEGA_ACCOUNTS_JSON="$accounts_env" python3 "$SCRIPT_DIR/mega/generate_rclone_conf.py" \
+        --out "$VOD_RCLONE_CONF" \
+        --folder "$VOD_MEGA_FOLDER" \
+        --union-name "$VOD_RCLONE_UNION" >/dev/null 2>&1
+}
+
+# Backfill empty mega links in the VOD archive index from files already in
+# the MEGA pool (matched by video_id in the remote filename).
+backfill_vod_mega_links() {
+    _ensure_rclone || { log_error "VOD link backfill: rclone unavailable"; return 1; }
+    _build_vod_rclone_conf || { log_warn "VOD link backfill: no accounts for rclone config"; return 1; }
+    local folder_clean="${VOD_MEGA_FOLDER#/}"
+    local entries vid bucket remote_name file_link folder_link updated=0
+    entries=$(python3 - "$VOD_ARCHIVE_INDEX" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else []
+for e in data if isinstance(data, list) else []:
+    if not e.get("mega_file_link"):
+        print(f"{e.get('video_id','')}\t{e.get('mega_bucket') or 'mega1'}")
+PY
+)
+    while IFS=$'\t' read -r vid bucket; do
+        [[ -n "$vid" ]] || continue
+        remote_name=$(rclone --config "$VOD_RCLONE_CONF" lsf "${bucket}:${folder_clean}" --files-only 2>/dev/null \
+            | grep -F "$vid" | head -1 || true)
+        if [[ -z "$remote_name" ]]; then
+            log_warn "VOD link backfill: no remote file matching ${vid} in ${bucket}:${folder_clean}"
+            continue
+        fi
+        file_link=$(_vod_capture_mega_link "$bucket" "$remote_name") || file_link=""
+        folder_link=$(_vod_capture_mega_link "$bucket" "") || folder_link=""
+        if [[ -n "$file_link" ]]; then
+            python3 - "$VOD_ARCHIVE_INDEX" "$vid" "$file_link" "$folder_link" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+data = json.loads(p.read_text(encoding="utf-8"))
+for e in data:
+    if e.get("video_id") == sys.argv[2]:
+        e["mega_file_link"] = sys.argv[3]
+        if sys.argv[4]:
+            e["mega_folder_link"] = sys.argv[4]
+p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+            log_ok "VOD link backfill: ${vid} -> ${file_link}"
+            updated=$((updated + 1))
+        else
+            log_warn "VOD link backfill: could not capture link for ${vid}"
+        fi
+    done <<< "$entries"
+    rm -f "$VOD_RCLONE_CONF"
+    if [[ -f "$SCRIPT_DIR/format_vod_pastes.py" ]]; then
+        VOD_LOCAL_INDEX="$VOD_ARCHIVE_INDEX" python3 "$SCRIPT_DIR/format_vod_pastes.py" || true
+    fi
+    log_ok "VOD link backfill done: ${updated} link(s) captured"
+    [[ "$updated" -gt 0 ]]
+}
+
 # Upload VOD ONLY to dedicated VOD MEGA rclone pool + update Rentry & Pastebin.
 upload_vod_only_mega() {
     local vod_file="$1"
@@ -560,11 +710,7 @@ upload_vod_only_mega() {
     fi
 
     # Build temporary rclone.conf using VOD_MEGA_ACCOUNTS_JSON -> MEGA_ACCOUNTS_JSON -> accounts.csv
-    local accounts_env="${VOD_MEGA_ACCOUNTS_JSON:-${MEGA_ACCOUNTS_JSON:-}}"
-    if ! MEGA_ACCOUNTS_JSON="$accounts_env" python3 "$SCRIPT_DIR/mega/generate_rclone_conf.py" \
-        --out "$VOD_RCLONE_CONF" \
-        --folder "$VOD_MEGA_FOLDER" \
-        --union-name "$VOD_RCLONE_UNION" >/dev/null 2>&1; then
+    if ! _build_vod_rclone_conf; then
         log_warn "VOD-only MEGA backup: no accounts available to build rclone config"
         rm -f "$VOD_RCLONE_CONF"
         return 1
@@ -588,13 +734,10 @@ upload_vod_only_mega() {
     rest="${up_res#*|}"
     bucket="${rest%%|*}"
 
-    local folder_clean="${VOD_MEGA_FOLDER#/}"
     local file_link="" folder_link=""
     if [[ "$state" == "UPLOADED" || "$state" == "EXISTS" ]]; then
-        file_link=$(rclone --config "$VOD_RCLONE_CONF" link "${bucket}:${folder_clean}/${remote_name}" 2>/dev/null \
-            | grep -oE 'https://mega\.nz/[^[:space:]]+' | head -1 || true)
-        folder_link=$(RCLONE_CONF="$VOD_RCLONE_CONF" RCLONE_MEGA_FOLDER="$VOD_MEGA_FOLDER" \
-            bash "$SCRIPT_DIR/rclone-mega-pool.sh" link "$bucket" || true)
+        file_link=$(_vod_capture_mega_link "$bucket" "$remote_name") || file_link=""
+        folder_link=$(_vod_capture_mega_link "$bucket" "") || folder_link=""
     fi
     rm -f "$VOD_RCLONE_CONF"
 
@@ -641,6 +784,7 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
         grab)         grab_vod_fast "${1:?url required}" "${2:?out file required}" ;;
         grab-live)    grab_vod_live_from_start "${1:?url required}" "${2:?out file required}" ;;
         upload)       upload_vod_only_mega "${1:?vod file required}" "${2:-}" "${3:-}" ;;
+        link-backfill) backfill_vod_mega_links ;;
         backup)
             vod_tmp="${VOD_BACKUP_FILE:-/tmp/stream-recorder/vod_only_backup.mp4}"
             vid="${STREAM_VIDEO_ID:-}"

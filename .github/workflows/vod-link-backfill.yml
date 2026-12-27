@@ -1,0 +1,53 @@
+name: "VOD MEGA link backfill"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: vod-link-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    name: "Capture missing VOD MEGA links"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v7
+
+      - name: "Install rclone and MEGAcmd"
+        run: |
+          bash scripts/install-megatools.sh || true
+          curl -fsSL https://rclone.org/install.sh | sudo bash || true
+          rclone version | head -1 || true
+          command -v mega-export || true
+
+      - name: "Backfill VOD MEGA links"
+        env:
+          MEGA_ACCOUNTS_JSON: ${{ secrets.MEGA_ACCOUNTS_JSON }}
+          VOD_MEGA_ACCOUNTS_JSON: ${{ secrets.VOD_MEGA_ACCOUNTS_JSON }}
+          PASTEBIN_API_KEY: ${{ secrets.PASTEBIN_API_KEY }}
+          VOD_MEGA_FOLDER: The_Muslim_Lantern_VODs
+          MEGA_AUTO_PROVISION: "false"
+        run: bash scripts/vod-mega-backup.sh link-backfill
+
+      - name: "Commit updated VOD index"
+        run: |
+          if git diff --quiet -- data/vod_mega_archive.json; then
+            echo "No index change"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/vod_mega_archive.json
+          git commit -m "VOD archive: backfill MEGA links"
+          git pull --rebase origin main
+          git push origin main
