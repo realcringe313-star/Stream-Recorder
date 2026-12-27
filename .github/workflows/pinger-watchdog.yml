@@ -11,7 +11,9 @@ name: "Pinger watchdog"
 
 on:
   schedule:
-    # Every 30 minutes (two slots per hour, offset to clear the pinger cadence)
+    # Every 30 minutes (two slots per hour, offset to clear the pinger cadence).
+    # The 15:23/15:53 UTC slots land 8:23/8:53 PM PKT and drive the
+    # pre-window self-heal below.
     - cron: "23,53 * * * *"
   # Event-driven checks make a broken night-watch chain visible immediately.
   workflow_run:
@@ -26,7 +28,10 @@ on:
         type: string
 
 permissions:
-  actions: read
+  # write (scoped to this workflow only) so the pre-window self-heal below
+  # can dispatch Recorder night watch when GitHub drops every evening
+  # bootstrap slot; read is included.
+  actions: write
 
 defaults:
   run:
@@ -50,6 +55,25 @@ jobs:
     steps:
       - name: "Checkout"
         uses: actions/checkout@v7
+
+      - name: "Pre-window self-heal (8:20-9:10 PM PKT)"
+        id: selfheal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_REF: ${{ github.ref_name }}
+        run: bash scripts/pinger-prewindow-selfheal.sh
+
+      - name: "Self-heal dispatched/failed — notify"
+        if: steps.selfheal.outputs.selfheal == 'dispatched' || steps.selfheal.outputs.selfheal == 'failed'
+        run: |
+          MSG="🩹 **Pinger watchdog self-heal** (${{ steps.selfheal.outputs.selfheal }}): ${{ steps.selfheal.outputs.selfheal_reason }}"
+          echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+          WEBHOOK="${DISCORD_WEBHOOK_REPORTS:-${DISCORD_WEBHOOK_ALERTS:-${DISCORD_WEBHOOK_URL:-}}}"
+          if [[ -n "$WEBHOOK" ]]; then
+            curl -fsS -X POST "$WEBHOOK" -H "Content-Type: application/json" \
+              -d "$(jq -n --arg m "$MSG" --arg a "${AVATAR_URL:-}" \
+                '{content: $m, username: "Pinger Watchdog", avatar_url: $a}')" >/dev/null 2>&1 || echo "discord send failed"
+          fi
 
       - name: "Check stream-recorder coverage"
         id: check
