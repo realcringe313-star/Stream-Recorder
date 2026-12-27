@@ -319,7 +319,7 @@ jobs:
               sys.exit(1)
           PYSCRIPT
 
-      - name: Filestream links (forward to bot, verify 206)
+      - name: Filestream links (bot-hash, verify 206)
         if: always()
         continue-on-error: true
         env:
