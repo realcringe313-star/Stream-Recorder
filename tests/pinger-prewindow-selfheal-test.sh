@@ -1,49 +1,63 @@
 #!/usr/bin/env bash
-# Regression: GitHub drops evening night-watch bootstrap slots (2026-12-26:
-# all dropped, coverage restored manually 9:02 PM PKT). The pinger watchdog's
-# 8:23/8:53 PM PKT slots must self-heal by dispatching Recorder night watch
-# when nothing is active/queued, and must never dispatch in daytime, at
-# night, or on top of existing coverage. Existing night alert logic stays.
+# Simulation of mooda's PINGER_WATCHDOG_PREWINDOW.md test cases (mocked
+# clock + run lists, dry-run dispatch). Incident replay: 2026-12-26 GitHub
+# dropped 6:20/8:20/8:50 PM PKT bootstraps, pinger was daytime-paused.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="$ROOT/scripts/pinger-prewindow-selfheal.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 FAIL=0
+NOW_EPOCH=1798500000
 
-printf '%s' '{"workflow_runs":[]}' > "$TMP/none.json"
-printf '%s' '{"workflow_runs":[{"status":"completed"}]}' > "$TMP/completed.json"
-printf '%s' '{"workflow_runs":[{"status":"in_progress"}]}' > "$TMP/active.json"
-printf '%s' '{"workflow_runs":[{"status":"queued"}]}' > "$TMP/queued.json"
-printf '%s' 'not json' > "$TMP/broken.json"
+# Mock run lists with created_at relative to NOW_EPOCH.
+python3 - "$TMP" "$NOW_EPOCH" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+tmp, now = sys.argv[1], int(sys.argv[2])
+def iso(age_min):
+    return datetime.fromtimestamp(now - age_min * 60, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+def write(name, runs):
+    with open(f'{tmp}/{name}', 'w') as f:
+        json.dump({'workflow_runs': [
+            {'status': s, 'created_at': iso(a)} for s, a in runs]}, f)
+write('none.json', [])
+write('daytime.json', [('completed', 600)])          # last run daytime
+write('active.json', [('in_progress', 30)])
+write('queued.json', [('queued', 30)])
+write('recent.json', [('queued', 3)])                # created 3 min ago
+write('tonight.json', [('completed', 40)])           # ran tonight, now done
+open(f'{tmp}/broken.json', 'w').write('not json')
+PY
 
-check() { # check <label> <now-utc> <recorder> <nightwatch> <expect>
-  local out
-  out=$(PINGER_NOW_UTC="$2" PINGER_DRY_RUN=1 \
+check() { # check <label> <now-utc> <recorder> <nightwatch> <expect> <expect-rc> [dispatch-fail]
+  local out rc
+  out=$(PINGER_NOW_UTC="$2" PINGER_NOW_EPOCH="$NOW_EPOCH" PINGER_DRY_RUN=1 \
+    PINGER_DISPATCH_FAIL="${7:-}" \
     PINGER_RECORDER_RUNS_FILE="$TMP/$3" PINGER_NIGHTWATCH_RUNS_FILE="$TMP/$4" \
-    GITHUB_OUTPUT= GITHUB_STEP_SUMMARY= bash "$SCRIPT")
-  if [[ "$out" == *"selfheal=$5"* ]]; then
-    echo "GREEN $1 -> $out"
+    GITHUB_OUTPUT= GITHUB_STEP_SUMMARY= bash "$SCRIPT" 2>&1); rc=$?
+  if [[ "$out" == *"selfheal=$5"* && "$rc" == "$6" ]]; then
+    echo "GREEN $1 -> selfheal=$5 rc=$rc"
   else
-    echo "RED   $1 -> $out (expected selfheal=$5)"; FAIL=1
+    echo "RED   $1 -> $out rc=$rc (expected selfheal=$5 rc=$6)"; FAIL=1
   fi
 }
 
-# 15:53 UTC = 8:53 PM PKT, all bootstrap slots dropped -> dispatch.
-check "pre-window none dispatches"      15:53 completed.json completed.json dispatched
-# 15:23 UTC = 8:23 PM PKT early slot, nothing yet -> dispatch (waits to 9 PM).
-check "early pre-window dispatches"     15:23 none.json      none.json      dispatched
-# Existing coverage must never get a duplicate dispatch.
-check "active recorder skips"           15:53 active.json    completed.json skipped
-check "queued night watch skips"        15:53 completed.json queued.json    skipped
-check "active night watch skips"        15:53 completed.json active.json    skipped
-# Daytime and night: never dispatch from the pre-window path.
-check "daytime none skips"              10:00 none.json      none.json      skipped
-check "morning none skips"              04:53 none.json      none.json      skipped
-check "night none skips (alert path)"   18:53 completed.json completed.json skipped
-check "after window 9:23 PM PKT skips"  16:23 completed.json completed.json skipped
-# Unreadable run lists: fail loudly, never blind-fire.
-check "broken run list fails"           15:53 broken.json    completed.json failed
+# UTC = PKT-5. 15:53 UTC = 8:53 PM PKT heal; 15:23 = 8:23 PM observe.
+check "1 dropped bootstrap heals"     15:53 daytime.json daytime.json dispatched 0
+check "2 healthy pre-window"          15:53 active.json  daytime.json skipped 0
+check "3 queued is coverage"          15:53 queued.json  daytime.json skipped 0
+check "4 observe does not heal"       15:23 daytime.json daytime.json observed 0
+check "5 daytime pause preserved"     10:23 none.json    none.json    skipped 0
+check "6 API error heal alerts+fails" 15:53 broken.json  daytime.json failed 1
+check "7 dispatch+fallback fail"      15:53 daytime.json daytime.json failed 1 all
+check "7b fallback recorder heals"    15:53 daytime.json daytime.json dispatched 0 nightwatch
+check "8 cooldown no double"          15:53 daytime.json recent.json  skipped 0
+check "9 delayed heal 9:23 PM PKT"    16:23 daytime.json daytime.json dispatched 0
+check "9b ran tonight: night logic"   16:23 tonight.json daytime.json skipped 0
+check "10 normal night unchanged"     20:23 active.json  daytime.json skipped 0
+check "observe API error no blind"    15:23 broken.json  daytime.json observed 0
+check "completed polling not cover"   15:53 tonight.json tonight.json dispatched 0
 
 python3 - "$ROOT" <<'PY' || FAIL=1
 from pathlib import Path
@@ -53,31 +67,21 @@ root = Path(sys.argv[1])
 w = yaml.safe_load((root / '.github/workflows/pinger-watchdog.yml').read_text())
 on = w.get('on', w.get(True, {}))
 crons = [item['cron'] for item in on['schedule']]
-assert '23,53 * * * *' in crons, 'pinger slots :23/:53 must stay (8:23/8:53 PM PKT pre-window)'
-assert w['permissions'].get('actions') == 'write', \
-    'pinger needs actions:write scoped to this workflow to dispatch night watch'
-
+assert '23,53 * * * *' in crons, 'pinger :23/:53 slots = 8:23/8:53 PM PKT observe/heal'
+assert w['permissions'].get('actions') == 'write', 'actions:write scoped to this workflow'
 steps = w['jobs']['watchdog']['steps']
-names = [s.get('name', '') for s in steps]
-assert any('self-heal' in n.lower() for n in names), 'pre-window self-heal step missing'
 body = '\n'.join(str(s.get('run', '')) for s in steps)
 assert 'pinger-prewindow-selfheal.sh' in body
-# Existing night behavior/grace/alert logic unchanged.
-assert 'DONE_AGE_MIN > 10' in body, 'hourly rollover grace must stay'
-assert 'coverage LOST' in body, 'night coverage-lost alert must stay'
-assert 'Night coverage is intentionally paused during daytime PKT.' in body
-# Discord only on actual self-heal dispatch or failure, never on skip.
-alert_steps = [s for s in steps if 'selfheal' in str(s.get('if', ''))]
-assert alert_steps, 'self-heal Discord step missing'
-for s in alert_steps:
-    cond = str(s['if'])
-    assert "dispatched" in cond and "failed" in cond and "skipped" not in cond, cond
-
+assert 'DONE_AGE_MIN > 10' in body and 'coverage LOST' in body, 'night grace/alert unchanged'
+notify = [s for s in steps if 'selfheal' in str(s.get('if', ''))]
+assert notify and all('always()' in str(s['if']) for s in notify), \
+    'Discord step must run even when heal step fails'
+assert all('dispatched' in str(s['if']) and 'failed' in str(s['if'])
+           and 'observed' not in str(s['if']) for s in notify)
 nw = yaml.safe_load((root / '.github/workflows/recorder-night-watch.yml').read_text())
-nwon = nw.get('on', nw.get(True, {}))
-assert 'workflow_dispatch' in nwon, 'night watch must accept workflow_dispatch'
-print('GREEN workflow wiring: cron, actions:write, self-heal step, night alert unchanged')
+assert 'workflow_dispatch' in nw.get('on', nw.get(True, {}))
+print('GREEN workflow wiring: cron, actions:write, notify-on-dispatch/fail, night logic kept')
 PY
 
 if (( FAIL )); then echo "RESULT: RED pinger pre-window self-heal"; exit 1; fi
-echo "RESULT: all pinger pre-window self-heal checks passed"
+echo "RESULT: all pinger pre-window self-heal simulation cases passed"
