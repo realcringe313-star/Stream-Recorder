@@ -11,6 +11,7 @@ FloodWait it stops and keeps partial progress (index is saved after each
 success). Failures never delete anything.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -19,12 +20,63 @@ import time
 import urllib.request
 
 BOT = os.environ.get("FILESTREAM_BOT", "@streamfilebytebot")
+HOST = os.environ.get("FILESTREAM_HOST", "muslim-lantern-stream.isthatdxture.workers.dev")
 INDEX = os.environ.get("RECORDINGS_INDEX", "data/recordings.json")
 PACE_SEC = float(os.environ.get("FILESTREAM_PACE_SEC", "6"))
 REPLY_WAIT_SEC = int(os.environ.get("FILESTREAM_REPLY_WAIT_SEC", "90"))
 
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
 TG_LINK_RE = re.compile(r"t\.me/c/(\d+)/(\d+)")
+
+
+def media_of(msg):
+    """Document/video/audio object on a Pyrogram message, or None."""
+    for attr in ("document", "video", "audio"):
+        media = getattr(msg, attr, None)
+        if media is not None:
+            return media
+    return None
+
+
+def decode_media_id(file_id):
+    """Int64 document/media id decoded from a Telegram file_id.
+
+    Uses Pyrogram's FileId decoder when available. Returns None on any
+    failure instead of guessing.
+    """
+    if not file_id:
+        return None
+    try:
+        from pyrogram.file_id import FileId
+        decoded = FileId.decode(file_id)
+        media_id = getattr(decoded, "media_id", None)
+        return int(media_id) if media_id else None
+    except Exception:
+        return None
+
+
+def filestream_hash(file_name, file_size, mime_type, media_id):
+    """md5(fileName+fileSize+mimeType+documentID)[:6] (bot formula)."""
+    raw = f"{file_name or ''}{file_size or ''}{mime_type or ''}{media_id or ''}"
+    return hashlib.md5(raw.encode()).hexdigest()[:6]
+
+
+def build_stream_url(msg_id, hash_value, host=HOST):
+    return f"https://{host}/stream/{msg_id}?hash={hash_value}"
+
+
+def media_metadata(msg):
+    """Non-secret metadata needed for the hash, or None."""
+    media = media_of(msg)
+    if media is None:
+        return None
+    return {
+        "file_name": getattr(media, "file_name", None),
+        "file_size": getattr(media, "file_size", None),
+        "mime_type": getattr(media, "mime_type", None),
+        "media_id": decode_media_id(getattr(media, "file_id", None)),
+        "file_unique_id": getattr(media, "file_unique_id", None),
+    }
 
 
 def parse_telegram_link(link):
@@ -133,8 +185,79 @@ def wait_for_stream_url(app, bot_id, after_msg_id):
     return None
 
 
+def run_bot_hash(app, recs, todo, probe_ids=()):
+    """Bot-only path: compute hash from channel document metadata.
+
+    No forwarding, no bot-to-bot message. A link is stored only after a
+    206 Range verification. Probe mode prints metadata/hash/verify for
+    explicit message ids and changes nothing.
+    """
+    if probe_ids:
+        channel_id = parse_telegram_link(todo[0]["telegram_link"])[0] if todo else -1004304551882
+        for msg_id in probe_ids:
+            try:
+                msg = app.get_messages(channel_id, msg_id)
+                if isinstance(msg, list):
+                    msg = msg[0] if msg else None
+            except Exception as e:
+                print(f"PROBE msg={msg_id} fetch_error={type(e).__name__}: {e}")
+                continue
+            meta = media_metadata(msg) if msg else None
+            if not meta:
+                print(f"PROBE msg={msg_id} no_media empty={getattr(msg, 'empty', None)}")
+                continue
+            h = filestream_hash(meta["file_name"], meta["file_size"],
+                                meta["mime_type"], meta["media_id"])
+            url = build_stream_url(msg_id, h)
+            print(f"PROBE msg={msg_id} file_name={meta['file_name']!r} "
+                  f"file_size={meta['file_size']} mime_type={meta['mime_type']!r} "
+                  f"media_id={meta['media_id']} file_unique_id={meta['file_unique_id']} "
+                  f"hash={h} url={url} verify206={verify_range(url)}")
+        return 0
+    done = failed = 0
+    for i, rec in enumerate(todo):
+        vid = rec.get("video_id")
+        channel_id, msg_id = parse_telegram_link(rec["telegram_link"])
+        try:
+            msg = app.get_messages(channel_id, msg_id)
+            if isinstance(msg, list):
+                msg = msg[0] if msg else None
+            meta = media_metadata(msg) if msg else None
+            if not meta or not meta["media_id"]:
+                failed += 1
+                print(f"  {vid} msg={msg_id}: no media/media_id meta={meta}")
+                continue
+            h = filestream_hash(meta["file_name"], meta["file_size"],
+                                meta["mime_type"], meta["media_id"])
+            url = build_stream_url(msg_id, h)
+            print(f"  {vid} msg={msg_id} file_name={meta['file_name']!r} "
+                  f"file_size={meta['file_size']} mime_type={meta['mime_type']!r} "
+                  f"media_id={meta['media_id']} hash={h}")
+            if not verify_range(url):
+                failed += 1
+                print(f"  {vid}: built link did not verify 206, not stored: {url}")
+                continue
+            rec["filestream_url"] = url
+            save_index(recs)
+            done += 1
+            print(f"  {vid}: filestream_url verified 206 -> {url}")
+        except Exception as e:
+            failed += 1
+            print(f"  {vid}: bot-hash failed ({type(e).__name__}: {e})")
+        if i + 1 < len(todo):
+            time.sleep(min(PACE_SEC, 2))
+    print(f"Filestream bot-hash summary: {done} mapped+verified, {failed} failed, "
+          f"{len(todo) - done - failed} not attempted")
+    return 0 if failed == 0 else 1
+
+
 def main():
-    only = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("TARGET_VIDEO_ID", "")
+    args = sys.argv[1:]
+    probe_ids = ()
+    if args and args[0] == "probe":
+        probe_ids = tuple(int(x) for x in (args[1].split(",") if len(args) > 1 else ["75", "76", "77"]))
+        args = []
+    only = args[0] if args else os.environ.get("TARGET_VIDEO_ID", "")
     api_id = os.environ.get("TELEGRAM_API_ID", "")
     api_hash = os.environ.get("TELEGRAM_API_HASH", "")
     # A bot session cannot message another bot (USER_IS_BOT); forwarding to
@@ -150,7 +273,7 @@ def main():
     todo = todo_recordings(recs, only)
     print(f"Filestream: {len(todo)} recording(s) need a link "
           f"({len(recs)} total, idempotent skip for existing)")
-    if not todo:
+    if not todo and not probe_ids:
         return 0
 
     try:
@@ -167,14 +290,15 @@ def main():
     done = failed = 0
     try:
         me = app.get_me()
-        if getattr(me, "is_bot", False):
-            print("BLOCKED: Telegram session is a BOT account; Telegram "
-                  "forbids bot-to-bot messages (USER_IS_BOT), so channel "
-                  "videos cannot be forwarded to the filestream bot with "
-                  "this session. Add a user session as "
-                  "TELEGRAM_USER_SESSION_STRING secret to enable this step. "
-                  "No links changed.")
-            return 0
+        if getattr(me, "is_bot", False) or probe_ids or \
+                os.environ.get("FILESTREAM_BOT_HASH", "1") == "1":
+            # Bot-only hash path: the filestream bot does not auto-post
+            # channel files; links are HOST/stream/{msg_id}?hash=md5(...)
+            # over document metadata, so a bot session reading the channel
+            # is enough. No forwarding needed.
+            print(f"Bot-hash mode (is_bot={getattr(me, 'is_bot', False)}, "
+                  f"probe={probe_ids})")
+            return run_bot_hash(app, recs, todo, probe_ids)
         bot = app.get_chat(BOT)
         print(f"Filestream bot resolved: @{bot.username} (id {bot.id})")
         try:

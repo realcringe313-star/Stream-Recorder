@@ -1,0 +1,62 @@
+name: Filestream links
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe (metadata/hash only) or backfill (store verified links)"
+        required: false
+        type: choice
+        options: [probe, backfill]
+        default: probe
+      probe_ids:
+        description: "Comma message ids for probe mode"
+        required: false
+        type: string
+        default: "75,76,77"
+      video_id:
+        description: "Optional single video_id for backfill"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: filestream-links
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  filestream:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pyrogram tgcrypto
+      - name: Probe or backfill filestream links (bot-hash, verify 206)
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION_STRING: ${{ secrets.TELEGRAM_SESSION_STRING }}
+          TELEGRAM_USER_SESSION_STRING: ${{ secrets.TELEGRAM_USER_SESSION_STRING }}
+          TARGET_VIDEO_ID: ${{ inputs.video_id }}
+        run: |
+          if [ "${{ inputs.mode }}" = "probe" ]; then
+            python3 scripts/telegram/filestream_links.py probe "${{ inputs.probe_ids }}"
+          else
+            python3 scripts/telegram/filestream_links.py
+          fi
+      - name: Commit verified filestream links
+        if: inputs.mode == 'backfill'
+        run: |
+          git config user.name "Stream Recorder Bot"
+          git config user.email "bot@stream-recorder"
+          git add data/recordings.json
+          git diff --cached --quiet || {
+            git commit -m "Telegram filestream: backfill verified stream links"
+            bash scripts/safe-push.sh
+          }
