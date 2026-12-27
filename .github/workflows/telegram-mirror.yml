@@ -319,6 +319,16 @@ jobs:
               sys.exit(1)
           PYSCRIPT
 
+      - name: Filestream links (forward to bot, verify 206)
+        if: always()
+        continue-on-error: true
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION_STRING: ${{ secrets.TELEGRAM_SESSION_STRING }}
+          TARGET_VIDEO_ID: ${{ inputs.video_id || github.event.inputs.video_id || '' }}
+        run: python3 scripts/telegram/filestream_links.py
+
       - name: Commit & push updated links
         if: always()
         run: |
