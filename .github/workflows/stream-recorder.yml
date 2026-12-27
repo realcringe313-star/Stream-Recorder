@@ -618,6 +618,17 @@ jobs:
           MEGA_AUTO_PROVISION: "false"
         run: bash scripts/vod-mega-backup.sh backup
 
+      # ─── 10c. RECORDING BACKUP → MEGA ONLY (VOD-main nights) ────────────
+      # Complete VOD is MAIN on all services above; the stream recording
+      # goes ONLY to MEGA as backup (fallback to other services inside the
+      # script if MEGA fails, so the backup is never lost). No-op when the
+      # recording itself is main.
+      - name: "Upload recording backup to MEGA only"
+        id: recording_backup
+        if: steps.record.outputs.recording_success == 'true'
+        continue-on-error: true
+        run: bash scripts/upload-clouds.sh recording-backup
+
       # ─── 11. SEND COMPLETE NOTIFICATION ─────────────────────────────────
       - name: "✅ Notify on recording complete"
         if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && steps.upload.outcome != 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome == 'success'))

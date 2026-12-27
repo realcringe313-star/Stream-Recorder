@@ -1920,21 +1920,74 @@ record_stream() {
             vod_file_valid "$vod_backup_path" || salvage_vod_tracks "$vod_backup_path" || true
         fi
 
+        # ── Main-source decision (2026-12-27, Muneeb) ─────────────────────
+        # Complete real VOD is MAIN: every service upload, Discord link and
+        # index link carries the VOD; the stream recording is preserved
+        # separately and uploaded ONLY to MEGA as backup. STRICT gate: an
+        # incomplete/shorter VOD never promotes, no exceptions — then the
+        # recording stays MAIN on all services (previous behaviour).
+        MAIN_SOURCE="recording"
+        VOD_IS_MAIN="false"
+        RECORDING_BACKUP_FILE=""
+        VOD_COMPLETENESS="invalid"
         if vod_file_valid "$vod_backup_path"; then
             log_ok "Real VOD saved for MEGA collection: $(format_size "$(get_file_size "$vod_backup_path")") via ${VOD_GRAB_METHOD:-yt-dlp}"
             set_env "VOD_BACKUP_FILE" "$vod_backup_path"
-            if [[ "${RECORD_IS_PARTIAL:-false}" == "true" ]]; then
-                local vod_len live_len
-                vod_len=$(_video_duration_sec "$vod_backup_path")
-                live_len="${RECORD_VIDEO_DUR_SEC:-0}"
-                if (( vod_len > live_len )); then
-                    log_ok "VOD rescue is longer (${vod_len}s > ${live_len}s) — promoting VOD to main recording!"
-                    cp -f "$vod_backup_path" "$raw_output"
-                    _note_recording_method "VOD rescue (chat-span): ${VOD_GRAB_METHOD:-yt-dlp}" "yt-dlp (post-stream VOD)" "auto"
-                    check_partial_against_chat "$raw_output" "$chat_output" "$chat_jsonl" || true
+            VOD_COMPLETENESS="$(vod_completeness "$vod_backup_path" "${RECORD_CHAT_SPAN_SEC:-0}")"
+            local vod_len live_len
+            vod_len=$(_video_duration_sec "$vod_backup_path")
+            live_len="${RECORD_VIDEO_DUR_SEC:-0}"
+            if [[ "$VOD_COMPLETENESS" == "ok" ]] && (( live_len == 0 || vod_len + ${PARTIAL_TOLERANCE_SEC:-120} >= live_len )); then
+                # Preserve the recording FIRST, verified by size, before the
+                # main file is touched. If preservation fails, do not promote.
+                local rec_backup="${RECORD_DIR}/$(basename "${raw_output%_raw.mp4}")_recording_backup.mp4"
+                local preserved="false"
+                if [[ "${RECORD_METHOD_DESC:-}" == *"VOD rescue"* ]]; then
+                    # Main file already IS a VOD rescue; no separate recording.
+                    preserved="true"
+                    rec_backup=""
+                    log_info "Main file already a VOD rescue; no separate recording backup"
+                elif [[ "$(sha256sum "$raw_output" 2>/dev/null | cut -d' ' -f1)" == "$(sha256sum "$vod_backup_path" 2>/dev/null | cut -d' ' -f1)" ]]; then
+                    # Identical hash: one copy serves both, never upload twice.
+                    preserved="true"
+                    rec_backup=""
+                    set_env "RECORDING_BACKUP_IDENTICAL" "true"
+                    log_info "Recording and VOD identical (hash match); single copy is main + backup"
+                elif cp -f "$raw_output" "${rec_backup}.tmp" \
+                    && [[ "$(get_file_size "${rec_backup}.tmp")" == "$(get_file_size "$raw_output")" ]] \
+                    && mv -f "${rec_backup}.tmp" "$rec_backup"; then
+                    preserved="true"
+                    log_ok "Recording preserved separately for MEGA-only backup: $(basename "$rec_backup")"
+                else
+                    rm -f "${rec_backup}.tmp"
+                    log_warn "Could not preserve recording copy; NOT promoting VOD, recording stays main"
                 fi
+                if [[ "$preserved" == "true" ]]; then
+                    # Atomic-ish swap: copy VOD beside main, verify, then move.
+                    if cp -f "$vod_backup_path" "${raw_output}.vodtmp" \
+                        && [[ "$(get_file_size "${raw_output}.vodtmp")" == "$(get_file_size "$vod_backup_path")" ]] \
+                        && mv -f "${raw_output}.vodtmp" "$raw_output"; then
+                        MAIN_SOURCE="vod"
+                        VOD_IS_MAIN="true"
+                        RECORDING_BACKUP_FILE="$rec_backup"
+                        log_ok "Complete real VOD (${vod_len}s, completeness ok) promoted to MAIN; recording backup is MEGA-only"
+                        _note_recording_method "Real VOD (main): ${VOD_GRAB_METHOD:-yt-dlp}" "yt-dlp (live-from-start VOD)" "auto"
+                        check_partial_against_chat "$raw_output" "$chat_output" "$chat_jsonl" || true
+                    else
+                        rm -f "${raw_output}.vodtmp"
+                        log_warn "VOD promotion copy failed; recording stays main"
+                    fi
+                fi
+            else
+                log_warn "VOD not promoted to main (completeness=${VOD_COMPLETENESS}, vod=${vod_len}s, recording=${live_len}s); recording stays MAIN on all services"
             fi
+        else
+            log_warn "No valid real VOD; recording stays MAIN on all services"
         fi
+        set_env "MAIN_SOURCE" "$MAIN_SOURCE"
+        set_env "VOD_IS_MAIN" "$VOD_IS_MAIN"
+        set_env "RECORDING_BACKUP_FILE" "$RECORDING_BACKUP_FILE"
+        set_env "VOD_COMPLETENESS" "$VOD_COMPLETENESS"
 
         set_env "RECORD_IS_PARTIAL"     "${RECORD_IS_PARTIAL:-false}"
         set_env "RECORD_PARTIAL_REASON" "${RECORD_PARTIAL_REASON:-}"

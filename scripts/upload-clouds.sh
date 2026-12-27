@@ -785,7 +785,7 @@ upload_to_archive() {
             # Upload the COMPACT replay (the format the dashboard reads) and
             # only publish a URL after the server confirms the write.
             local chat_file chat_msgs
-            if chat_file=$(chat_file_path) && (( $(chat_message_count) > 0 )); then
+            if [[ "${ARCHIVE_SKIP_CHAT:-false}" != "true" ]] && chat_file=$(chat_file_path) && (( $(chat_message_count) > 0 )); then
                 chat_msgs=$(chat_message_count)
                 log_info "   Archive.org: Uploading chat.json (${chat_msgs} messages)..."
                 local chat_code
@@ -1549,10 +1549,97 @@ upload_to_clouds() {
     return 0
 }
 
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  RECORDING BACKUP (VOD-main nights only, 2026-12-27)
+#  When the complete real VOD is MAIN on every service, the stream recording
+#  is uploaded ONLY to MEGA as backup. If that MEGA upload fails or returns
+#  no verified link, fall back to the other services so the backup copy is
+#  never lost with the runner. Chat stays on the MAIN Archive item.
+# ═══════════════════════════════════════════════════════════════════════════════
+upload_recording_backup() {
+    local backup_file="${RECORDING_BACKUP_FILE:-}"
+    if [[ "${VOD_IS_MAIN:-false}" != "true" ]]; then
+        log_info "Recording is MAIN (no complete VOD); no separate recording backup upload"
+        set_env "RECORDING_BACKUP_UPLOAD" "not_needed"
+        return 0
+    fi
+    if [[ "${RECORDING_BACKUP_IDENTICAL:-false}" == "true" || -z "$backup_file" ]]; then
+        # Identical hash / already-VOD main: the main MEGA link is the backup.
+        local main_mega=""
+        main_mega=$(echo "${MEGA_LINKS:-}" | cut -d';' -f1 | cut -d'|' -f2)
+        set_env "RECORDING_BACKUP_MEGA_LINK" "$main_mega"
+        set_env "RECORDING_BACKUP_UPLOAD" "identical_to_main"
+        log_info "Recording backup identical to main VOD; reusing main MEGA link, no second upload"
+        return 0
+    fi
+    if [[ ! -s "$backup_file" ]]; then
+        log_error "Recording backup file missing: $backup_file"
+        set_env "RECORDING_BACKUP_UPLOAD" "missing_file"
+        return 1
+    fi
+    log_header "RECORDING BACKUP → MEGA ONLY"
+    log_info "Backup file: $(basename "$backup_file") ($(format_size "$(get_file_size "$backup_file")"))"
+
+    MEGA_SECRET_EMAIL="${MEGA_SECRET_EMAIL:-${MEGA_EMAIL:-}}"
+    MEGA_SECRET_PASSWORD="${MEGA_SECRET_PASSWORD:-${MEGA_PASSWORD:-}}"
+    export MEGA_SECRET_EMAIL MEGA_SECRET_PASSWORD
+    if [[ "${MEGA_SKIP:-false}" != "true" && -f "$SCRIPT_DIR/mega-rotate.sh" ]]; then
+        source "$SCRIPT_DIR/mega-rotate.sh"
+        select_mega_account || true
+    fi
+
+    MEGA_LINKS=()
+    local mega_link=""
+    if [[ "${MEGA_SKIP:-false}" != "true" ]] && upload_to_mega_with_failover "$backup_file" "RecordingBackup"; then
+        if (( ${#MEGA_LINKS[@]} > 0 )); then
+            mega_link=$(echo "${MEGA_LINKS[0]}" | cut -d'|' -f2)
+        fi
+    fi
+    if [[ "$mega_link" == https://mega.nz/* ]]; then
+        set_env "RECORDING_BACKUP_MEGA_LINK" "$mega_link"
+        set_env "RECORDING_BACKUP_UPLOAD" "mega_only"
+        log_ok "Recording backup on MEGA only: $mega_link"
+        return 0
+    fi
+
+    # MEGA failed / no verified link: never lose the backup — other services.
+    log_warn "Recording backup MEGA upload failed or link unverified; falling back to other services"
+    export ARCHIVE_SKIP_CHAT="true"
+    GOFILE_LINKS=(); PIXELDRAIN_LINKS=(); ARCHIVE_LINKS=(); ST0807_LINKS=(); VIKINGFILE_LINKS=()
+    local fallback_links="" svc_ok=0
+    if [[ "${GOFILE_SKIP:-false}" != "true" ]] && upload_to_gofile "$backup_file" "RecordingBackup"; then svc_ok=1; fi
+    if [[ "${PIXELDRAIN_SKIP:-false}" != "true" ]] && upload_to_pixeldrain "$backup_file" "RecordingBackup"; then svc_ok=1; fi
+    if [[ "${ARCHIVE_SKIP:-false}" != "true" ]] && upload_to_archive "$backup_file" "RecordingBackup"; then svc_ok=1; fi
+    if [[ "${DROPDRIVE_SKIP:-false}" != "true" && "${ST0807_SKIP:-false}" != "true" ]] && upload_to_dropdrive "$backup_file" "RecordingBackup"; then svc_ok=1; fi
+    if [[ "${VIKINGFILE_SKIP:-false}" != "true" ]] && upload_to_vikingfile "$backup_file" "RecordingBackup"; then svc_ok=1; fi
+    local entry
+    for entry in "${GOFILE_LINKS[@]}"; do fallback_links+="gofile|${entry#*|};"; done
+    for entry in "${PIXELDRAIN_LINKS[@]}"; do fallback_links+="pixeldrain|${entry#*|};"; done
+    for entry in "${ARCHIVE_LINKS[@]}"; do fallback_links+="archive|$(echo "$entry" | cut -d'|' -f2);"; done
+    for entry in "${ST0807_LINKS[@]}"; do fallback_links+="dropdrive|${entry#*|};"; done
+    for entry in "${VIKINGFILE_LINKS[@]}"; do fallback_links+="vikingfile|${entry#*|};"; done
+    fallback_links="${fallback_links%;}"
+    set_env "RECORDING_BACKUP_MEGA_LINK" ""
+    set_env "RECORDING_BACKUP_FALLBACK_LINKS" "$fallback_links"
+    if (( svc_ok == 1 )) && [[ -n "$fallback_links" ]]; then
+        set_env "RECORDING_BACKUP_UPLOAD" "fallback_other_services"
+        log_ok "Recording backup saved via fallback services: $fallback_links"
+        return 0
+    fi
+    set_env "RECORDING_BACKUP_UPLOAD" "failed"
+    log_error "Recording backup upload failed on MEGA and all fallback services"
+    return 1
+}
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  ENTRY POINT
 # ═══════════════════════════════════════════════════════════════════════════════
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-    upload_to_clouds
+    if [[ "${1:-}" == "recording-backup" ]]; then
+        upload_recording_backup
+    else
+        upload_to_clouds
+    fi
 fi

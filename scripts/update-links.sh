@@ -301,6 +301,9 @@ update_recordings_json() {
         --arg mega "$mega_link" \
         --arg st0807 "$st0807_link" \
         --arg viking "$vikingfile_link" \
+        --arg mainsrc "${MAIN_SOURCE:-recording}" \
+        --arg recmega "${RECORDING_BACKUP_MEGA_LINK:-}" \
+        --arg recfb "${RECORDING_BACKUP_FALLBACK_LINKS:-}" \
         --arg chat "${RECORD_CHAT_URL:-}" \
         --arg catboxchat "${RECORD_CHAT_CATBOX:-}" \
         --arg thumb "$thumb_url" \
@@ -328,6 +331,9 @@ update_recordings_json() {
             mega_link: $mega,
             st0807_link: $st0807,
             vikingfile_link: $viking,
+            main_source: $mainsrc,
+            recording_backup_mega_link: $recmega,
+            recording_backup_fallback_links: $recfb,
             chat_url: $chat,
             catbox_chat: $catboxchat,
             recorded_at: $rec

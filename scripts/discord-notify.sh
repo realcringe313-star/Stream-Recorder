@@ -427,6 +427,9 @@ notify_recording_complete() {
     local chat_span_fmt="${RECORD_CHAT_SPAN_FMT:-}"
     local vod_mega_file="${VOD_MEGA_FILE_LINK:-}"
     local vod_mega_folder="${VOD_MEGA_FOLDER_LINK:-}"
+    local main_source="${MAIN_SOURCE:-recording}"
+    local recording_backup_mega="${RECORDING_BACKUP_MEGA_LINK:-}"
+    local recording_backup_fallback="${RECORDING_BACKUP_FALLBACK_LINKS:-}"
     local vod_rentry="${VOD_RENTRY_URL:-}"
     local vod_pastebin="${VOD_PASTEBIN_URL:-}"
 
@@ -606,6 +609,9 @@ notify_recording_complete() {
         --arg partial_reason "$partial_reason" \
         --arg chat_span_fmt  "$chat_span_fmt" \
         --arg vod_mega_val   "$vod_mega_val" \
+        --arg main_source    "$main_source" \
+        --arg rec_backup_mega "$recording_backup_mega" \
+        --arg rec_backup_fb  "$recording_backup_fallback" \
         --arg dash_url       "$dashboard_url" \
         --arg timestamp      "$timestamp" \
         --arg bot_ver        "${RECORDER_VERSION:-3.0.0}" \
@@ -659,6 +665,9 @@ notify_recording_complete() {
                         (if $st0807_url      != "" then { name: (" " + $st0807_label), value: ("[Watch / Download](" + $st0807_url + ")"),           inline: true } else empty end),
                         (if $vikingfile_url  != "" then { name: " VikingFile",    value: ("[Download](" + $vikingfile_url + ")"),                   inline: true } else empty end),
                         (if $vod_mega_val    != "" then { name: " 📼 VOD-Only MEGA", value: $vod_mega_val, inline: false } else empty end),
+                        (if $main_source == "vod" then { name: " ⭐ Main Source", value: "Real VOD (all links above are VOD links)", inline: false } else empty end),
+                        (if $rec_backup_mega != "" then { name: " 🎥 Recording Backup (MEGA only)", value: ("[Recording Backup](" + $rec_backup_mega + ")"), inline: false } else empty end),
+                        (if $rec_backup_fb != "" then { name: " 🎥 Recording Backup (fallback links)", value: $rec_backup_fb, inline: false } else empty end),
                         (if $is_partial == "true" then { name: " ⚠️ Capture Check", value: ("Video `" + $duration + "` vs Live Chat `" + (if $chat_span_fmt != "" then $chat_span_fmt else "longer" end) + "` — VOD rescue attempted"), inline: false } else empty end),
                         
                         
