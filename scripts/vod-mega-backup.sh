@@ -616,9 +616,15 @@ _vod_capture_mega_link() {
             if mega-login "$email" "$pass" >/dev/null 2>&1; then
                 exp_out=$(mega-export -a "/${folder_clean}/${remote_path}" 2>&1) || true
                 link=$(printf '%s' "$exp_out" | grep -oE 'https://mega\.nz/[^[:space:]]+' | head -1 || true)
+                if [[ -z "$link" ]]; then
+                    # Already exported (rclone link may create it but return
+                    # empty): plain mega-export prints the existing link.
+                    exp_out=$(mega-export "/${folder_clean}/${remote_path}" 2>&1) || true
+                    link=$(printf '%s' "$exp_out" | grep -oE 'https://mega\.nz/[^[:space:]]+' | head -1 || true)
+                fi
                 mega-logout >/dev/null 2>&1 || true
                 [[ -n "$link" ]] && { printf '%s' "$link"; return 0; }
-                log_warn "VOD MEGA link: mega-export gave no link for ${remote_path}: ${exp_out:0:160}" >&2
+                log_warn "VOD MEGA link: mega-export gave no link for ${remote_path}: ${exp_out:0:300}" >&2
             else
                 log_warn "VOD MEGA link: MEGAcmd login failed for bucket ${bucket}" >&2
             fi
