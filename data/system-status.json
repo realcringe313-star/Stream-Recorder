@@ -14,9 +14,9 @@
   },
   "mirror_health": {
     "healthy": true,
-    "total": 30,
+    "total": 31,
     "degraded": 0,
-    "dead_links": 25,
-    "updated_at": "2026-12-26T21:54:48Z"
+    "dead_links": 26,
+    "updated_at": "2026-12-27T05:49:34Z"
   }
 }
