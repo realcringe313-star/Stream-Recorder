@@ -326,6 +326,7 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_SESSION_STRING: ${{ secrets.TELEGRAM_SESSION_STRING }}
+          TELEGRAM_USER_SESSION_STRING: ${{ secrets.TELEGRAM_USER_SESSION_STRING }}
           TARGET_VIDEO_ID: ${{ inputs.video_id || github.event.inputs.video_id || '' }}
         run: python3 scripts/telegram/filestream_links.py
 

@@ -137,7 +137,10 @@ def main():
     only = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("TARGET_VIDEO_ID", "")
     api_id = os.environ.get("TELEGRAM_API_ID", "")
     api_hash = os.environ.get("TELEGRAM_API_HASH", "")
-    session = os.environ.get("TELEGRAM_SESSION_STRING", "")
+    # A bot session cannot message another bot (USER_IS_BOT); forwarding to
+    # the filestream bot needs a USER session. Prefer it when provided.
+    session = (os.environ.get("TELEGRAM_USER_SESSION_STRING", "")
+               or os.environ.get("TELEGRAM_SESSION_STRING", ""))
     if not all([api_id, api_hash, session]):
         print("Telegram credentials not set, skipping filestream links")
         return 0
@@ -163,6 +166,15 @@ def main():
     app.start()
     done = failed = 0
     try:
+        me = app.get_me()
+        if getattr(me, "is_bot", False):
+            print("BLOCKED: Telegram session is a BOT account; Telegram "
+                  "forbids bot-to-bot messages (USER_IS_BOT), so channel "
+                  "videos cannot be forwarded to the filestream bot with "
+                  "this session. Add a user session as "
+                  "TELEGRAM_USER_SESSION_STRING secret to enable this step. "
+                  "No links changed.")
+            return 0
         bot = app.get_chat(BOT)
         print(f"Filestream bot resolved: @{bot.username} (id {bot.id})")
         try:
@@ -171,6 +183,8 @@ def main():
         except FloodWait as e:
             print(f"FloodWait on /start: {e.value}s - stopping, partial kept")
             return 0
+        except Exception as e:  # noqa: BLE001 - /start is best-effort
+            print(f"/start failed ({type(e).__name__}), continuing")
         for i, rec in enumerate(todo):
             vid = rec.get("video_id")
             channel_id, msg_id = parse_telegram_link(rec["telegram_link"])
