@@ -409,11 +409,25 @@ grab_vod_live_from_start() {
 # Zero-delay VOD capture racing against quick stream privating.
 # Second chance only: the parallel live-from-start capture above is the
 # primary real-VOD path, this post-stream grab runs if that missed.
+# VOD_GRAB_TIMEOUT (default 1800) is the TOTAL deadline across ALL client
+# attempts in one call, not per attempt: each attempt gets only the
+# remaining seconds, so slow rows cannot stack hours and delay the
+# VOD-as-main verdict/uploads. A caller may set VOD_GRAB_DEADLINE_EPOCH
+# to bound several calls together (backup mode does); the earlier of the
+# two deadlines wins.
 grab_vod_fast() {
     local video_url="$1"
     local output_file="$2"
     local min_bytes="${VOD_MIN_BYTES:-5000000}"
     VOD_GRAB_METHOD=""
+
+    local total_timeout="${VOD_GRAB_TIMEOUT:-1800}"
+    [[ "$total_timeout" =~ ^[0-9]+$ ]] && (( total_timeout > 0 )) || total_timeout=1800
+    local deadline=$(( $(date +%s) + total_timeout ))
+    if [[ "${VOD_GRAB_DEADLINE_EPOCH:-}" =~ ^[0-9]+$ ]] \
+        && (( VOD_GRAB_DEADLINE_EPOCH < deadline )); then
+        deadline="$VOD_GRAB_DEADLINE_EPOCH"
+    fi
 
     if ! command -v yt-dlp >/dev/null 2>&1; then
         log_warn "VOD backup: yt-dlp not installed"
@@ -430,15 +444,20 @@ grab_vod_fast() {
     local cookie_mode="none"
     (( ${#cookie_args[@]} > 0 )) && cookie_mode="cookies"
 
-    local row auth client label sz
+    local row auth client label sz remaining
     local -a extra=()
     while IFS='|' read -r auth client label; do
         [[ -n "$client" ]] || continue
+        remaining=$(( deadline - $(date +%s) ))
+        if (( remaining <= 0 )); then
+            log_warn "  VOD fast-grab: total timeout ${total_timeout}s reached; skipping remaining clients"
+            break
+        fi
         extra=()
         [[ "$auth" == "cookies" ]] && extra=("${cookie_args[@]}")
         rm -f "$output_file"
-        log_info "  VOD fast-grab: trying ${label}..."
-        if timeout "${VOD_GRAB_TIMEOUT:-1800}" yt-dlp \
+        log_info "  VOD fast-grab: trying ${label} (${remaining}s left of ${total_timeout}s total)..."
+        if timeout "$remaining" yt-dlp \
             ${extra[@]+"${extra[@]}"} \
             --extractor-args "youtube:player_client=${client}" \
             --socket-timeout 15 \
@@ -793,6 +812,13 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
         upload)       upload_vod_only_mega "${1:?vod file required}" "${2:-}" "${3:-}" ;;
         link-backfill) backfill_vod_mega_links ;;
         backup)
+            # One shared deadline for every grab below (3 retries + the
+            # partial-VOD alt grab), so backup mode as a whole stays
+            # within VOD_GRAB_TIMEOUT instead of multiplying it per call.
+            _vod_grab_total="${VOD_GRAB_TIMEOUT:-1800}"
+            [[ "$_vod_grab_total" =~ ^[0-9]+$ ]] && (( _vod_grab_total > 0 )) || _vod_grab_total=1800
+            VOD_GRAB_DEADLINE_EPOCH=$(( $(date +%s) + _vod_grab_total ))
+            export VOD_GRAB_DEADLINE_EPOCH
             vod_tmp="${VOD_BACKUP_FILE:-/tmp/stream-recorder/vod_only_backup.mp4}"
             vid="${STREAM_VIDEO_ID:-}"
             title="${STREAM_TITLE:-Live Stream VOD}"
