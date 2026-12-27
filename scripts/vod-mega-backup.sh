@@ -601,7 +601,7 @@ _vod_capture_mega_link() {
     for try in 1 2 3; do
         err=$(rclone --config "$VOD_RCLONE_CONF" link "${bucket}:${folder_clean}/${remote_path}" 2>&1 >/dev/null) || true
         link=$(rclone --config "$VOD_RCLONE_CONF" link "${bucket}:${folder_clean}/${remote_path}" 2>/dev/null \
-            | grep -oE 'https://mega\.nz/[^[:space:]]+' | head -1 || true)
+            | grep -oE 'https://mega\.nz/[^[:space:])]+' | head -1 || true)
         [[ -n "$link" ]] && { printf '%s' "$link"; return 0; }
         (( try < 3 )) && sleep 5
     done
@@ -615,12 +615,12 @@ _vod_capture_mega_link() {
             mega-logout >/dev/null 2>&1 || true
             if mega-login "$email" "$pass" >/dev/null 2>&1; then
                 exp_out=$(mega-export -a "/${folder_clean}/${remote_path}" 2>&1) || true
-                link=$(printf '%s' "$exp_out" | grep -oE 'https://mega\.nz/[^[:space:]]+' | head -1 || true)
+                link=$(printf '%s' "$exp_out" | grep -oE 'https://mega\.nz/[^[:space:])]+' | head -1 || true)
                 if [[ -z "$link" ]]; then
                     # Already exported (rclone link may create it but return
                     # empty): plain mega-export prints the existing link.
                     exp_out=$(mega-export "/${folder_clean}/${remote_path}" 2>&1) || true
-                    link=$(printf '%s' "$exp_out" | grep -oE 'https://mega\.nz/[^[:space:]]+' | head -1 || true)
+                    link=$(printf '%s' "$exp_out" | grep -oE 'https://mega\.nz/[^[:space:])]+' | head -1 || true)
                 fi
                 mega-logout >/dev/null 2>&1 || true
                 [[ -n "$link" ]] && { printf '%s' "$link"; return 0; }
@@ -658,7 +658,8 @@ from pathlib import Path
 p = Path(sys.argv[1])
 data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else []
 for e in data if isinstance(data, list) else []:
-    if not e.get("mega_file_link"):
+    link = e.get("mega_file_link") or ""
+    if not link or link.endswith(")") or e.get("mega_folder_link") == link:
         print(f"{e.get('video_id','')}\t{e.get('mega_bucket') or 'mega1'}")
 PY
 )
@@ -681,8 +682,7 @@ data = json.loads(p.read_text(encoding="utf-8"))
 for e in data:
     if e.get("video_id") == sys.argv[2]:
         e["mega_file_link"] = sys.argv[3]
-        if sys.argv[4]:
-            e["mega_folder_link"] = sys.argv[4]
+        e["mega_folder_link"] = sys.argv[4] if sys.argv[4] and sys.argv[4] != sys.argv[3] else ""
 p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 PY
             log_ok "VOD link backfill: ${vid} -> ${file_link}"
@@ -744,6 +744,7 @@ upload_vod_only_mega() {
     if [[ "$state" == "UPLOADED" || "$state" == "EXISTS" ]]; then
         file_link=$(_vod_capture_mega_link "$bucket" "$remote_name") || file_link=""
         folder_link=$(_vod_capture_mega_link "$bucket" "") || folder_link=""
+        [[ "$folder_link" == "$file_link" ]] && folder_link=""
     fi
     rm -f "$VOD_RCLONE_CONF"
 
