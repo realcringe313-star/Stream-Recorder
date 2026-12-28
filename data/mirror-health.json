@@ -1,10 +1,10 @@
 {
-  "updated_at": "2026-12-28T06:32:47Z",
+  "updated_at": "2026-12-28T22:35:14Z",
   "summary": {
     "total": 31,
     "healthy": 31,
     "degraded": 0,
-    "dead_links": 26,
+    "dead_links": 28,
     "unverifiable_links": 0
   },
   "recordings": [
@@ -77,15 +77,15 @@
     {
       "video_id": "A7CugxL9mzk",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-12-12",
-      "alive": 5,
-      "dead": 1,
+      "alive": 6,
+      "dead": 0,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
       "fast_ok": true,
       "mirrors": {
         "archive": "alive",
-        "gofile": "dead",
+        "gofile": "alive",
         "pixeldrain": "alive",
         "mega": "alive",
         "github": null,
@@ -209,8 +209,8 @@
     {
       "video_id": "aE9DKeELxVk",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-10-29",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -222,7 +222,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "alive",
+        "vikingfile": "dead",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
@@ -429,8 +429,8 @@
     {
       "video_id": "y84vFOO8onU",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-08-15",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -442,7 +442,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "alive",
+        "vikingfile": "dead",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
@@ -473,8 +473,8 @@
     {
       "video_id": "lZwdaI5i9MA",
       "title": "Non-Muslims Question Islam Live! Muhammed Ali 2026-08-13",
-      "alive": 6,
-      "dead": 1,
+      "alive": 5,
+      "dead": 2,
       "unverifiable": 0,
       "healthy": true,
       "permanent_ok": true,
@@ -486,7 +486,7 @@
         "mega": "alive",
         "github": "dead",
         "st0807": "alive",
-        "vikingfile": "alive",
+        "vikingfile": "dead",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
