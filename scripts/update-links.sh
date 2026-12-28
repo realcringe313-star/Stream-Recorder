@@ -302,6 +302,7 @@ update_recordings_json() {
         --arg st0807 "$st0807_link" \
         --arg viking "$vikingfile_link" \
         --arg mainsrc "${MAIN_SOURCE:-recording}" \
+        --arg vodcomp "${VOD_COMPLETENESS:-unknown}" \
         --arg recmega "${RECORDING_BACKUP_MEGA_LINK:-}" \
         --arg recfb "${RECORDING_BACKUP_FALLBACK_LINKS:-}" \
         --arg chat "${RECORD_CHAT_URL:-}" \
@@ -332,6 +333,7 @@ update_recordings_json() {
             st0807_link: $st0807,
             vikingfile_link: $viking,
             main_source: $mainsrc,
+            vod_completeness: $vodcomp,
             recording_backup_mega_link: $recmega,
             recording_backup_fallback_links: $recfb,
             chat_url: $chat,

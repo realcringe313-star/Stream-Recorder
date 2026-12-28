@@ -28,7 +28,9 @@
     "telegram_file_id": "BAACAgQAAyEGAAMBAAGSP8oAA0trMDwZLI_uM5Iq4A2zNPzSSEIBgQACySgAAgXLgFGrb1WrE3xSpR4E",
     "cf_stream": "https://tg-stream.isthatdxture.workers.dev/?file_id=BAACAgQAAyEGAAMBAAGSP8oAA0trMDwZLI_uM5Iq4A2zNPzSSEIBgQACySgAAgXLgFGrb1WrE3xSpR4E",
     "mirrors_repaired_at": "2026-12-27T05:55:02.000Z",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/75?hash=61925b"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/75?hash=61925b",
+    "main_source": "recording",
+    "vod_completeness": "ok"
   },
   {
     "video_id": "EWwKI-qjYEo",
@@ -58,7 +60,9 @@
     "telegram_link": "https://t.me/c/4304551882/74",
     "telegram_file_id": "BAACAgQAAyEGAAMBAAGSP8oAA0prLwdoQvQd9LhMBLPyCxqq1V_KdAACdyoAAgXLeFFljhbRKgP0zR4E",
     "cf_stream": "https://tg-stream.isthatdxture.workers.dev/?file_id=BAACAgQAAyEGAAMBAAGSP8oAA0prLwdoQvQd9LhMBLPyCxqq1V_KdAACdyoAAgXLeFFljhbRKgP0zR4E",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/74?hash=a3bf26"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/74?hash=a3bf26",
+    "main_source": "recording",
+    "vod_completeness": "invalid"
   },
   {
     "video_id": "kwqD3_vhcq4",
@@ -88,7 +92,9 @@
     "telegram_link": "https://t.me/c/4304551882/73",
     "telegram_file_id": "BAACAgQAAyEGAAMBAAGSP8oAA0lrJypCVmX12-81P0ZwKDvTJkqmowAC3iQAAnHnOVGzWZPwuILSKx4E",
     "cf_stream": "https://tg-stream.isthatdxture.workers.dev/?file_id=BAACAgQAAyEGAAMBAAGSP8oAA0lrJypCVmX12-81P0ZwKDvTJkqmowAC3iQAAnHnOVGzWZPwuILSKx4E",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/73?hash=007463"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/73?hash=007463",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "A7CugxL9mzk",
@@ -119,7 +125,9 @@
     "telegram_file_id": "BAACAgQAAyEGAAMBAAGSP8oAA0hrHaDPgLIgnAowTLyEUfuTCd7H0QACJCUAAjf78VDKViE5EaWqJh4E",
     "cf_stream": "https://tg-stream.isthatdxture.workers.dev/?file_id=BAACAgQAAyEGAAMBAAGSP8oAA0hrHaDPgLIgnAowTLyEUfuTCd7H0QACJCUAAjf78VDKViE5EaWqJh4E",
     "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/72?hash=8efe5b",
-    "mirrors_repaired_at": "2026-12-27T22:25:58.000Z"
+    "mirrors_repaired_at": "2026-12-27T22:25:58.000Z",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "2LaaLcPd_kc",
@@ -150,7 +158,9 @@
     "archive_direct": "https://archive.org/download/tml-2026-12-2LaaLcPd_kc-1796511914/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-12-06.mp4",
     "archive_node": "https://ia600407.us.archive.org/7/items/tml-2026-12-2LaaLcPd_kc-1796511914/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-12-06.mp4",
     "mirrors_repaired_at": "2026-12-21T18:03:10.000Z",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/71?hash=4cc66b"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/71?hash=4cc66b",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "rWw7uqtUmso",
@@ -183,7 +193,9 @@
     "mirrors_repaired_at": "2026-12-15T14:03:06.000Z",
     "youtube_id": "clvwqp28kcw",
     "youtube_unlisted": "https://youtu.be/clvwqp28kcw",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/69?hash=8812de"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/69?hash=8812de",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "tPCLgZ-BbeU",
@@ -218,7 +230,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-11-tPCLgZ-BbeU-1794617010/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-11-14.mp4",
     "youtube_id": "JUNMRZB6Rag",
     "youtube_unlisted": "https://youtu.be/JUNMRZB6Rag",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/68?hash=f1fcb3"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/68?hash=f1fcb3",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "ucG003FVdOI",
@@ -253,7 +267,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-11-ucG003FVdOI-1794178236/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-11-09.mp4",
     "youtube_id": "VHX6pnw5tZ0",
     "youtube_unlisted": "https://youtu.be/VHX6pnw5tZ0",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/67?hash=8ddb60"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/67?hash=8ddb60",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "WKUP9ghfAqY",
@@ -288,7 +304,9 @@
     "mirrors_repaired_at": "2026-12-25T06:05:58.000Z",
     "youtube_id": "feP4q-dqwPE",
     "youtube_unlisted": "https://youtu.be/feP4q-dqwPE",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/66?hash=562234"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/66?hash=562234",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "aE9DKeELxVk",
@@ -323,7 +341,9 @@
     "mirrors_repaired_at": "2026-12-22T14:09:28.000Z",
     "youtube_id": "vGmHJkvx9-U",
     "youtube_unlisted": "https://youtu.be/vGmHJkvx9-U",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/65?hash=dc07da"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/65?hash=dc07da",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "NvSiCWx_Zoc",
@@ -358,7 +378,9 @@
     "mirrors_repaired_at": "2026-12-25T23:03:25.000Z",
     "youtube_id": "npRTNii6y6A",
     "youtube_unlisted": "https://youtu.be/npRTNii6y6A",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/64?hash=4c73b9"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/64?hash=4c73b9",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "5mI5dC1VxaE",
@@ -393,7 +415,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-10-5mI5dC1VxaE-1792278704/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-10-18.mp4",
     "youtube_id": "YKGhGwt7gT0",
     "youtube_unlisted": "https://youtu.be/YKGhGwt7gT0",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/63?hash=6a2981"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/63?hash=6a2981",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "kgg3P0w853s",
@@ -428,7 +452,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-10-kgg3P0w853s-1792186679/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-10-17.mp4",
     "youtube_id": "z7fCiqpL9ss",
     "youtube_unlisted": "https://youtu.be/z7fCiqpL9ss",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/62?hash=babf67"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/62?hash=babf67",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "iOHEsTldVPY",
@@ -463,7 +489,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-10-iOHEsTldVPY-1791585268/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-10-10.mp4",
     "youtube_id": "FukPRvjNDuo",
     "youtube_unlisted": "https://youtu.be/FukPRvjNDuo",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/61?hash=ca29fd"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/61?hash=ca29fd",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "sTBamxxHEuA",
@@ -498,7 +526,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-10-sTBamxxHEuA-1791064978/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-10-04.mp4",
     "youtube_id": "WboAoOCcGTI",
     "youtube_unlisted": "https://youtu.be/WboAoOCcGTI",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/60?hash=bb267b"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/60?hash=bb267b",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "OrliN1T8jPM",
@@ -533,7 +563,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-10-OrliN1T8jPM-1790979236/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-10-03.mp4",
     "youtube_id": "RmqNOqAQ80I",
     "youtube_unlisted": "https://youtu.be/RmqNOqAQ80I",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/59?hash=907cae"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/59?hash=907cae",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "0k1yY4S4PEE",
@@ -568,7 +600,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-09-0k1yY4S4PEE-1790206136/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-09-24.mp4",
     "youtube_id": "yIwo8MQRl70",
     "youtube_unlisted": "https://youtu.be/yIwo8MQRl70",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/58?hash=49e3aa"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/58?hash=49e3aa",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "Q4RtBMoMANk",
@@ -603,7 +637,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-09-Q4RtBMoMANk-1789858719/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-09-20.mp4",
     "youtube_id": "mZynEnS1TdI",
     "youtube_unlisted": "https://youtu.be/mZynEnS1TdI",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/57?hash=935a15"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/57?hash=935a15",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "YsaWlm-YVxY",
@@ -638,7 +674,9 @@
     "github_direct": "https://github.com/usermuneeb1/Stream-Recorder/releases/download/v-tml-2026-09-YsaWlm-YVxY-1789263149/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-09-13.mp4",
     "youtube_id": "V6S3Wp-IE_c",
     "youtube_unlisted": "https://youtu.be/V6S3Wp-IE_c",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/56?hash=da29c4"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/56?hash=da29c4",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "y84vFOO8onU",
@@ -673,7 +711,9 @@
     "vikingfile_link": "https://vikingfile.com/f/NX4yUt6cQW",
     "youtube_id": "F7pKE0bhU-k",
     "youtube_unlisted": "https://youtu.be/F7pKE0bhU-k",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/55?hash=29d68b"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/55?hash=29d68b",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "ASWJmIsyd9s",
@@ -708,7 +748,9 @@
     "vikingfile_link": "https://vikingfile.com/f/W5A4f6q9tm",
     "youtube_id": "tr054AD8y2k",
     "youtube_unlisted": "https://youtu.be/tr054AD8y2k",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/54?hash=5157b6"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/54?hash=5157b6",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "lZwdaI5i9MA",
@@ -741,7 +783,9 @@
     "archive_node": "https://ia801500.us.archive.org/19/items/tml-2026-08-lZwdaI5i9MA-1786568243/Non-Muslims_Question_Islam_Live_Muhammed_Ali_2026-08-13.mp4",
     "st0807_link": "https://dropdrive.rip/d/sEszelOb",
     "vikingfile_link": "https://vikingfile.com/f/g251nIAf8d",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/53?hash=bb6f90"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/53?hash=bb6f90",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "6AlPqgkHC-Q",
@@ -776,7 +820,9 @@
     "vikingfile_link": "https://vikingfile.com/f/fW2wfo7sFR",
     "youtube_id": "PAez2C54VIw",
     "youtube_unlisted": "https://youtu.be/PAez2C54VIw",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/52?hash=8bdf58"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/52?hash=8bdf58",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "iWMtQ-tA6EA",
@@ -811,7 +857,9 @@
     "vikingfile_link": "https://vikingfile.com/f/NJK82YppKt",
     "youtube_id": "a2Ter2u8Hk8",
     "youtube_unlisted": "https://youtu.be/a2Ter2u8Hk8",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/51?hash=4c1fa6"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/51?hash=4c1fa6",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "X05zRHM4kVs",
@@ -846,7 +894,9 @@
     "vikingfile_link": "https://vikingfile.com/f/9xVmCFJQZ2",
     "youtube_id": "O9tAdNk55a4",
     "youtube_unlisted": "https://youtu.be/O9tAdNk55a4",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/50?hash=5ab2ed"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/50?hash=5ab2ed",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "PYkqrEBc_zY",
@@ -904,7 +954,9 @@
     "mirrors_repaired_at": "2026-12-24T22:59:13.000Z",
     "st0807_link": "https://dropdrive.rip/d/5XHtuOb2",
     "vikingfile_link": "https://vikingfile.com/f/YQ8vG8O2t5",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/49?hash=b117e1"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/49?hash=b117e1",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "vSKAJZkhuq4",
@@ -966,7 +1018,9 @@
     "mirrors_repaired_at": "2026-12-25T23:01:38.000Z",
     "st0807_link": "https://dropdrive.rip/d/HERX9opw",
     "vikingfile_link": "https://vikingfile.com/f/Pu9T96aMnh",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/48?hash=53ebbd"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/48?hash=53ebbd",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "lQySsXx00Io",
@@ -1028,7 +1082,9 @@
     "mirrors_repaired_at": "2026-12-21T05:47:58.000Z",
     "st0807_link": "https://dropdrive.rip/d/IyFDULeU",
     "vikingfile_link": "https://vikingfile.com/f/yxy0QrsHYS",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/47?hash=db6c49"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/47?hash=db6c49",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "LT7jTHW_e8Y",
@@ -1098,7 +1154,9 @@
     "mirrors_repaired_at": "2026-12-20T21:50:38.000Z",
     "st0807_link": "https://dropdrive.rip/d/JHyquj5t",
     "vikingfile_link": "https://vikingfile.com/f/7glQHuJTz4",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/46?hash=d23acd"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/46?hash=d23acd",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "84lG-ZjxCGI",
@@ -1156,7 +1214,9 @@
     "mirrors_repaired_at": "2026-12-24T06:08:18.000Z",
     "st0807_link": "https://dropdrive.rip/d/H0HzCcNE",
     "vikingfile_link": "https://vikingfile.com/f/gSFhv4JPmj",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/45?hash=e5c603"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/45?hash=e5c603",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   },
   {
     "video_id": "1-Rb7AkebH4",
@@ -1226,6 +1286,8 @@
     "mirrors_repaired_at": "2026-12-21T05:48:21.000Z",
     "st0807_link": "https://dropdrive.rip/d/RgCjiAKL",
     "vikingfile_link": "https://vikingfile.com/f/hlg4QNUDGO",
-    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/44?hash=3b9a38"
+    "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/44?hash=3b9a38",
+    "main_source": "recording",
+    "vod_completeness": "unknown"
   }
 ]

@@ -222,6 +222,14 @@ update_recordings_json() {
 
     local month
     month=$(TZ='Asia/Karachi' date '+%Y-%m')
+    # Public verdict fields (2026-12-28): mooda's halfway checks verify
+    # VOD-as-main from the public index alone, no authenticated logs.
+    # Only an explicitly-set, valid verdict is written; unset/invalid is
+    # omitted from the patch so a re-run without the env preserves the
+    # stored verdict instead of overwriting vod -> recording.
+    local main_source="" vod_completeness=""
+    case "${MAIN_SOURCE:-}" in vod|recording) main_source="$MAIN_SOURCE" ;; esac
+    case "${VOD_COMPLETENESS:-}" in ok|partial|invalid) vod_completeness="$VOD_COMPLETENESS" ;; esac
     local entry
     entry=$(jq -n \
         --arg video_id "$vid" \
@@ -247,6 +255,10 @@ update_recordings_json() {
         --arg st0807_link "$st0807_link" \
         --arg vikingfile_link "$vikingfile_link" \
         --arg chat_url "${RECORD_CHAT_URL:-}" \
+        --arg main_source "$main_source" \
+        --arg vod_completeness "$vod_completeness" \
+        --arg recording_backup_mega_link "${RECORDING_BACKUP_MEGA_LINK:-}" \
+        --arg recording_backup_fallback_links "${RECORDING_BACKUP_FALLBACK_LINKS:-}" \
         --arg recorded_at "$(now_utc_iso)" \
         '{
             video_id: $video_id,
@@ -272,6 +284,10 @@ update_recordings_json() {
             st0807_link: $st0807_link,
             vikingfile_link: $vikingfile_link,
             chat_url: $chat_url,
+            main_source: (if $main_source != "" then $main_source else null end),
+            vod_completeness: (if $vod_completeness != "" then $vod_completeness else null end),
+            recording_backup_mega_link: (if $recording_backup_mega_link != "" then $recording_backup_mega_link else null end),
+            recording_backup_fallback_links: (if $recording_backup_fallback_links != "" then $recording_backup_fallback_links else null end),
             recorded_at: $recorded_at
         }')
 
@@ -308,6 +324,10 @@ update_recordings_json() {
             ($e | with_entries(select(.value != "" and .value != null and .value != 0))) as $patch
             | map(if .video_id == $e.video_id then . * $patch else . end)
             | if any(.[]; .video_id == $e.video_id) then . else [$e] + . end
+            | map(
+                (if .main_source then . else . + {main_source: "recording"} end)
+                | (if .vod_completeness then . else . + {vod_completeness: "unknown"} end)
+              )
         ' 2>/dev/null) || { log_warn "jq failed to build recordings.json update"; return 1; }
         if ! printf '%s' "$merged" | jq -e 'type=="array" and length > 0' >/dev/null 2>&1; then
             log_warn "computed recordings.json update is empty — refusing to write"
