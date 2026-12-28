@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-27T22:23:21Z",
+  "updated_at": "2026-12-28T06:32:47Z",
   "summary": {
     "total": 31,
     "healthy": 31,
@@ -85,12 +85,12 @@
       "fast_ok": true,
       "mirrors": {
         "archive": "alive",
-        "gofile": "alive",
+        "gofile": "dead",
         "pixeldrain": "alive",
         "mega": "alive",
         "github": null,
         "st0807": "alive",
-        "vikingfile": "dead",
+        "vikingfile": "alive",
         "telegram": "alive",
         "youtube": "dead",
         "archive_direct": "alive"
