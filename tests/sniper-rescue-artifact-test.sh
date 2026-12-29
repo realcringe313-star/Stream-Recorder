@@ -6,7 +6,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 python3 - "$ROOT/.github/workflows/stream-sniper.yml" <<'PY'
-import pathlib, sys, yaml
+import pathlib, re, sys, yaml
 w = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())
 steps = w['jobs']['sniper']['steps']
 names = [s.get('name', '') for s in steps]
@@ -34,7 +34,10 @@ for label, st in (('rescue', rescue), ('gate', gate)):
     check(got == expected_if, f'{label} outcome-gated on record/process/upload (got: {got})')
     check('failure()' not in got, f'{label} not gated on failure() alone')
 
-check(rescue.get('uses') == 'actions/upload-artifact@v4', 'rescue uses upload-artifact@v4')
+uses = str(rescue.get('uses', ''))
+m = re.fullmatch(r'actions/upload-artifact@v(\d+)', uses)
+check(m is not None and int(m.group(1)) >= 4,
+      f'rescue uses upload-artifact v4 or newer (got: {uses})')
 with_ = rescue.get('with') or {}
 check(with_.get('retention-days') == 30, 'rescue retention is 30 days')
 check(with_.get('if-no-files-found') == 'ignore', 'rescue ignores no-files (nothing captured)')
