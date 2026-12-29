@@ -604,16 +604,44 @@ detect_live_stream() {
 #  EXPORT HELPER, Write detection results to GitHub Actions outputs
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# C1 (audit 2026-12-26): a recorded ID is only a duplicate when the stream
+# is no longer live. A segment that ended on the ~4.5h record budget while
+# the stream is still live must record a continuation, not be skipped for
+# the rest of the night. Returns 0 = skip, 1 = record.
+_duplicate_should_skip() {
+    local last_id="${1:-}" detected_id="${2:-}" stream_live="${3:-false}"
+    [[ -n "$last_id" && "$last_id" == "$detected_id" && "$stream_live" != "true" ]]
+}
+
 _export_detection_results() {
     # ── Duplicate Check ──────────────────────────────────────────────────────
     if [[ "${ENABLE_DUPLICATE_CHECK:-true}" == "true" ]]; then
         local last_id
         last_id=$(github_api_read_content "last_video_id.txt" 2>/dev/null) || last_id=""
-        if [[ -n "$last_id" ]] && [[ "$last_id" == "$DETECTED_VIDEO_ID" ]]; then
-            log_warn "Duplicate Detection: Stream ${DETECTED_VIDEO_ID} already recorded. Skipping."
-            set_output "is_live" "false"
-            set_env "STREAM_IS_LIVE" "false"
-            return 0
+        last_id=$(printf '%s' "$last_id" | tr -d '[:space:]')
+        if [[ -n "$last_id" && "$last_id" == "$DETECTED_VIDEO_ID" ]]; then
+            # Every live-detection method confirms isLiveNow before reaching
+            # here, so a same-ID detection is a still-live continuation.
+            # Only force_record targets a possibly-ended video; verify it.
+            # Never re-probe a confirmed-live stream here: is_stream_still_live
+            # false-negatives on WARP IPs and would re-block the continuation.
+            local stream_live="true"
+            if [[ "$DETECTED_METHOD" == "force_record" ]]; then
+                if is_stream_still_live "$DETECTED_VIDEO_ID"; then
+                    stream_live="true"
+                else
+                    stream_live="false"
+                fi
+            fi
+            if _duplicate_should_skip "$last_id" "$DETECTED_VIDEO_ID" "$stream_live"; then
+                log_warn "Duplicate Detection: Stream ${DETECTED_VIDEO_ID} already recorded and no longer live. Skipping."
+                set_output "is_live" "false"
+                set_env "STREAM_IS_LIVE" "false"
+                return 0
+            fi
+            log_warn "Duplicate Detection: Stream ${DETECTED_VIDEO_ID} already has a segment but is STILL LIVE; recording continuation segment."
+            set_output "duplicate_continuation" "true"
+            set_env "STREAM_DUPLICATE_CONTINUATION" "true"
         fi
     fi
     

@@ -712,10 +712,20 @@ jobs:
             log_ok "Retry dispatched, will start after this run finishes" || \
             log_warn "Failed to dispatch retry, next scheduled run (in 5 min) will retry"
 
-      # Preserve partial segments/chat on failure BEFORE cleanup deletes them
+      # Preserve partial segments/chat BEFORE cleanup deletes them
       # (2026-12-24: complete ytarchive tracks were lost with the runner).
+      # C2 (audit 2026-12-26): record/process/upload steps are
+      # continue-on-error, so failure() alone never fired when uploads
+      # failed and cleanup deleted the only copy on a green job. Gate on
+      # explicit step outcomes instead; always() so a cancelled job still
+      # attempts preservation before cleanup.
       - name: "Upload partial recording on failure"
-        if: failure()
+        if: >-
+          always() && (failure() || (steps.detect.outputs.is_live == 'true' &&
+          steps.lock.outputs.proceed != 'false' &&
+          (steps.record.outputs.recording_success != 'true' ||
+          (steps.process.outcome == 'success' && steps.upload.outcome == 'failure') ||
+          (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success'))))
         uses: actions/upload-artifact@v4
         with:
           name: partial-recording-${{ github.run_id }}
@@ -724,7 +734,22 @@ jobs:
             *.mp4
             *.ts
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 30
+
+      # C2 final gate: after preservation/alerting, a night whose recording
+      # or every upload failed must conclude FAILURE, not green, so
+      # auto-issue and watchdogs see it. Cleanup/lock-release/summary are
+      # always() and still run after this step fails the job.
+      - name: "Fail job if recording or all uploads failed"
+        if: >-
+          always() && steps.detect.outputs.is_live == 'true' &&
+          steps.lock.outputs.proceed != 'false' &&
+          (steps.record.outputs.recording_success != 'true' ||
+          (steps.process.outcome == 'success' && steps.upload.outcome == 'failure') ||
+          (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success'))
+        run: |
+          echo "::error::Recording or all cloud uploads failed; partial artifact preserved above, auto-retry dispatched."
+          exit 1
 
       # ─── 16. CLEANUP (ALWAYS RUNS) ───────────────────────────────────────
       - name: "Cleanup"
@@ -751,6 +776,42 @@ jobs:
           source scripts/utils.sh
           source scripts/recording-lock.sh
           lock_release "${{ steps.detect.outputs.video_id }}" "recorder" || true
+
+      # C1 continuation: a successful segment that ended on the record
+      # budget while the stream is STILL live dispatches the next segment
+      # now (queued by the concurrency group, starts when this job ends).
+      # The duplicate check no longer blocks same-ID still-live runs, so
+      # the relay/cron also continues if this check is inconclusive
+      # (is_stream_still_live can false-negative on WARP IPs).
+      - name: "Dispatch continuation if stream still live"
+        if: steps.record.outputs.recording_success == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          CUSTOM_DUR="${{ github.event.inputs.custom_duration_minutes }}"
+          if [[ -n "$CUSTOM_DUR" && "$CUSTOM_DUR" != "0" ]]; then
+            echo "Custom duration mode: no continuation dispatch."
+            exit 0
+          fi
+          source scripts/utils.sh
+          source scripts/detect-stream.sh
+          if is_stream_still_live "${{ steps.detect.outputs.video_id }}"; then
+            log_warn "Stream still live after segment end; dispatching continuation run"
+            if [[ -z "${GH_PAT:-}" ]]; then
+              log_warn "GH_PAT not set; relay/cron will continue the recording"
+              exit 0
+            fi
+            curl -s -X POST \
+              -H "Accept: application/vnd.github.v3+json" \
+              -H "Authorization: token ${GH_PAT}" \
+              -H "Content-Type: application/json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/stream-recorder.yml/dispatches" \
+              -d '{"ref":"main","inputs":{"wait_for_live":"true","wait_max_hours":"1"}}' && \
+              log_ok "Continuation dispatched, will start after this run finishes" || \
+              log_warn "Continuation dispatch failed; relay/cron will continue"
+          else
+            log_info "Stream not confirmed live after segment; no continuation dispatch"
+          fi
 
       # ─── 17. RUN SUMMARY ─────────────────────────────────────────────────
       - name: "Run summary"

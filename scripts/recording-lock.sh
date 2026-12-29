@@ -22,7 +22,29 @@
 # (No set -e: this file is sourced. Every path must be fail-safe.)
 
 LOCK_FILE="${RECORDING_LOCK_FILE:-data/recording_lock.json}"
-LOCK_TTL="${RECORDING_LOCK_TTL:-21600}"   # 6h, longer than any stream + processing
+LOCK_TTL="${RECORDING_LOCK_TTL:-21600}"   # 6h backstop; owner-run liveness below steals sooner
+
+# C3 (audit 2026-12-26): is the lock owner's Actions run still alive?
+# Returns 0 = alive (queued/in progress), 1 = dead (completed), 2 = unknown.
+# A hard-killed job never runs its lock-release step; without this check its
+# fresh lock blocked every later run for the whole TTL. Unknown stays
+# conservative (defer) because a fresh same-video lock is usually real.
+_lock_owner_run_alive() {
+    local run_id="${1:-}"
+    [[ "$run_id" =~ ^[0-9]+$ ]] || return 2
+    [[ -n "${GH_PAT:-}" && -n "${GITHUB_REPOSITORY:-}" ]] || return 2
+    local resp status
+    resp=$(curl -s --max-time 15 \
+        -H "Accept: application/vnd.github+json" \
+        -H "Authorization: token ${GH_PAT}" \
+        "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" 2>/dev/null) || return 2
+    status=$(printf '%s' "$resp" | jq -r '.status // empty' 2>/dev/null) || return 2
+    case "$status" in
+        queued|in_progress|waiting|requested|pending) return 0 ;;
+        completed) return 1 ;;
+        *) return 2 ;;
+    esac
+}
 
 # Acquire the lock for $1 (video_id) as $2 (owner: recorder|sniper).
 # Returns 0 = acquired (or error → proceed); 1 = busy (another component owns it).
@@ -57,14 +79,34 @@ lock_acquire() {
 
         # A clear, fresh lock exists.
         if [[ -n "$vid" && "$vid" != "null" && "$fresh" == "1" ]]; then
+            if [[ "$vid" != "$my_video" ]]; then
+                # C3: only defer for the SAME video. A different live video
+                # must record now; proceed without overwriting the other
+                # capture's lock (release is ownership-checked, so this
+                # run's cleanup cannot clear it either).
+                log_warn "Lock held for different video '$vid' by '$ow'; recording '$my_video' anyway (fail-safe toward capture)"
+                return 0
+            fi
             # Only the same run may refresh its lease. A queued/new run of the
-            # same component is still a different capture and must defer.
-            if [[ "$vid" == "$my_video" && "$ow" == "$owner" && "$run" == "$my_run" ]]; then
+            # same component is still a different capture and must defer --
+            # unless the owning run is provably dead (hard-killed before its
+            # release step), in which case steal instead of blocking the
+            # rest of the night behind a stale lock.
+            if [[ "$ow" == "$owner" && "$run" == "$my_run" ]]; then
                 : # proceed to (re)write below
             else
-                # Someone else (or another run) is actively recording this / another video.
-                log_warn "Lock busy: '$vid' held by '$ow' (age $(( (now - ts) / 60 )) min), deferring to avoid duplicate capture"
-                return 1
+                local owner_alive_rc=0
+                _lock_owner_run_alive "$run" || owner_alive_rc=$?
+                if [[ "$owner_alive_rc" == "0" ]]; then
+                    log_warn "Lock busy: '$vid' held by '$ow' run $run (age $(( (now - ts) / 60 )) min), deferring to avoid duplicate capture"
+                    return 1
+                elif [[ "$owner_alive_rc" == "1" ]]; then
+                    log_warn "Lock owner run $run is completed but never released '$vid'; stealing stale lock"
+                    : # proceed to (re)write below
+                else
+                    log_warn "Lock busy: '$vid' held by '$ow' (age $(( (now - ts) / 60 )) min, owner liveness unknown), deferring to avoid duplicate capture"
+                    return 1
+                fi
             fi
         fi
         # else: stale or empty lock → treat as free, proceed.
