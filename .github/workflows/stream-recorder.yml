@@ -726,7 +726,7 @@ jobs:
           (steps.record.outputs.recording_success != 'true' ||
           (steps.process.outcome == 'success' && steps.upload.outcome == 'failure') ||
           (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success'))))
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: partial-recording-${{ github.run_id }}
           path: |
