@@ -232,6 +232,42 @@ jobs:
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/stream-recorder.yml/dispatches" \
             -d '{"ref":"main"}' >/dev/null 2>&1 || true
 
+      # ─── 5b. C2 RESCUE + RED GATE (before cleanup deletes the media) ─────
+      # Recording/upload steps are continue-on-error, so without this a
+      # failed capture/upload concluded green and Cleanup deleted the only
+      # copy. Preserve whatever was captured (30 days), then fail the job.
+      # Lock-release/cleanup/summary are always() and still run after.
+      - name: "Upload partial sniper recording on failure"
+        if: >-
+          always() && steps.lock.outputs.proceed == 'true' &&
+          (steps.record.outputs.recording_success != 'true' ||
+          steps.process.outcome != 'success' ||
+          steps.upload.outcome != 'success')
+        uses: actions/upload-artifact@v4
+        with:
+          name: partial-sniper-recording-${{ github.run_id }}
+          path: |
+            /tmp/stream-sniper/**
+            *.mp4
+            *.webm
+            *.mkv
+            *.ts
+            *.m4a
+            *.flv
+            *.part
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: "Fail job if sniper recording or upload failed"
+        if: >-
+          always() && steps.lock.outputs.proceed == 'true' &&
+          (steps.record.outputs.recording_success != 'true' ||
+          steps.process.outcome != 'success' ||
+          steps.upload.outcome != 'success')
+        run: |
+          echo "::error::Sniper recording, processing, or upload failed; partial artifact preserved above, auto-retry dispatched."
+          exit 1
+
       # ─── 6. CLEANUP (always, release lock + remove media) ─────────────────
       - name: "Release recording lock"
         if: always() && steps.lock.outputs.proceed == 'true'
