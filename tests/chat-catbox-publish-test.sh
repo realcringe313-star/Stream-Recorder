@@ -37,5 +37,21 @@ if ! REPO_ROOT="$TMP" CATBOX_USERHASH="" CATBOX_TEST_URL="" \
 fi
 grep -q 'uploaded=0 skipped=1 failed=0' "$TMP/nouserhash.log" \
   || { echo 'RED: missing CATBOX_USERHASH was not skipped cleanly'; exit 1; }
+# Archived in the repo = chat_url set, even with no Catbox mirror
+# (2026-12-30: chat_url stayed empty for every archiver-captured chat).
+grep -q 'https://raw.githubusercontent.com/realcringe313-star/Stream-Recorder/main/data/chat/abcdefghijk.json' \
+  "$TMP/data/recordings.json" \
+  || { echo 'RED: repo-archived chat got no chat_url without Catbox'; exit 1; }
+
+# An existing Archive.org chat_url is never overwritten by the repo copy.
+printf '%s' '[{"video_id":"abcdefghijk","chat_url":"https://archive.org/download/item/chat.json"}]' \
+  > "$TMP/data/recordings.json"
+REPO_ROOT="$TMP" CATBOX_USERHASH="" CATBOX_TEST_URL="" \
+  "$PYTHON_BIN" "$ROOT/scripts/chat/publish-catbox.py" > "$TMP/preserve.log"
+grep -q 'https://archive.org/download/item/chat.json' "$TMP/data/recordings.json" \
+  || { echo 'RED: existing Archive chat_url was overwritten'; exit 1; }
+if grep -q 'raw.githubusercontent.com' "$TMP/data/recordings.json"; then
+  echo 'RED: repo chat_url replaced the Archive chat_url'; exit 1
+fi
 
 echo 'GREEN: chat Catbox publishing stores links and skips duplicates'

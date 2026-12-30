@@ -58,6 +58,18 @@ jq -e 'type=="array" and length>0 and all(.[]; (.main_source=="vod" or .main_sou
 [[ "$(jq -r '.[]|select(.video_id=="ctSqsxM_yDo")|.main_source+"/"+.vod_completeness' "$ROOT/data/recordings.json")" == "recording/ok" ]] \
   && ok "ctSqsxM_yDo backfilled accurately recording/ok" || bad "ctSqsxM_yDo backfill wrong"
 
+echo "── 4: chat_url set whenever chat archived (2026-12-30) ──"
+grep -q 'chat_url="${RECORD_CHAT_ARCHIVE:-}"' "$ROOT/scripts/update-stats.sh" \
+  && ok "update-stats falls back to RECORD_CHAT_ARCHIVE" || bad "RECORD_CHAT_ARCHIVE fallback missing"
+grep -q 'RECORD_CHAT_REPO' "$ROOT/scripts/update-stats.sh" \
+  && ok "update-stats falls back to repo chat copy" || bad "RECORD_CHAT_REPO fallback missing"
+grep -q 'any(.files\[\]?; .name == "chat.json")' "$ROOT/scripts/update-stats.sh" \
+  && ok "update-stats verifies chat.json in Archive metadata before linking" \
+  || bad "Archive metadata chat.json check missing"
+grep -q 'ensure_chat_urls' "$ROOT/scripts/chat/publish-catbox.py" \
+  && ok "chat-archiver publisher backfills chat_url from repo copy" \
+  || bad "publish-catbox chat_url backfill missing"
+
 echo ""
 if (( FAILURES == 0 )); then echo "✅ index-main-source: all checks passed"; exit 0; fi
 echo "❌ index-main-source: $FAILURES failure(s)"; exit 1

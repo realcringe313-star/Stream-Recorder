@@ -204,11 +204,16 @@ update_recordings_json() {
         vikingfile_link=$(echo "${VIKINGFILE_LINKS}" | tr ';' '\n' | head -1 | cut -d'|' -f2)
     fi
 
-    local archive_direct="" archive_node=""
+    local archive_direct="" archive_node="" archive_chat_url=""
     if [[ -n "$archive_link" && "$archive_link" =~ archive\.org/details/([^/?#]+) ]]; then
         local arch_id="${BASH_REMATCH[1]}"
         local meta mp4 enc
         meta=$(curl -s -m 20 "https://archive.org/metadata/${arch_id}" 2>/dev/null || true)
+        # chat_url only when chat.json really is in the Archive item —
+        # verified from the same metadata, never guessed (2026-12-30).
+        if echo "$meta" | jq -e 'any(.files[]?; .name == "chat.json")' >/dev/null 2>&1; then
+            archive_chat_url="https://archive.org/download/${arch_id}/chat.json"
+        fi
         mp4=$(echo "$meta" | jq -r '
             (.files // [])
             | map(select((.name|test("\\.(mp4|m4v|webm|mkv)$";"i")) and (.name|test("_thumb")|not)))
@@ -230,6 +235,15 @@ update_recordings_json() {
     local main_source="" vod_completeness=""
     case "${MAIN_SOURCE:-}" in vod|recording) main_source="$MAIN_SOURCE" ;; esac
     case "${VOD_COMPLETENESS:-}" in ok|partial|invalid) vod_completeness="$VOD_COMPLETENESS" ;; esac
+    # chat_url whenever the chat was archived anywhere (2026-12-30):
+    # RECORD_CHAT_URL alone left it empty when only the Archive/repo copy
+    # landed. Fall back through each verified archived copy.
+    local chat_url="${RECORD_CHAT_URL:-}"
+    [[ -z "$chat_url" ]] && chat_url="${RECORD_CHAT_ARCHIVE:-}"
+    if [[ -z "$chat_url" && -n "${RECORD_CHAT_REPO:-}" ]]; then
+        chat_url="https://raw.githubusercontent.com/${GITHUB_REPOSITORY:-realcringe313-star/Stream-Recorder}/main/${RECORD_CHAT_REPO}"
+    fi
+    [[ -z "$chat_url" ]] && chat_url="$archive_chat_url"
     local entry
     entry=$(jq -n \
         --arg video_id "$vid" \
@@ -254,7 +268,7 @@ update_recordings_json() {
         --arg mega_link "$mega_link" \
         --arg st0807_link "$st0807_link" \
         --arg vikingfile_link "$vikingfile_link" \
-        --arg chat_url "${RECORD_CHAT_URL:-}" \
+        --arg chat_url "$chat_url" \
         --arg main_source "$main_source" \
         --arg vod_completeness "$vod_completeness" \
         --arg recording_backup_mega_link "${RECORDING_BACKUP_MEGA_LINK:-}" \
