@@ -1303,6 +1303,40 @@ upload_thumbnail_to_cloud() {
     return 1
 }
 
+# C6: upload success is per part, not an aggregate counter. Every part needs
+# at least one verified permanent copy (Archive details link from a 2xx
+# upload, or an exported MEGA link); temporary hosts alone are degraded.
+_permanent_link_count() {
+    local n=0 entry
+    for entry in "${ARCHIVE_LINKS[@]}"; do
+        [[ "$entry" =~ \|https://archive[.]org/details/ ]] && (( ++n ))
+    done
+    for entry in "${MEGA_LINKS[@]}"; do
+        [[ "$entry" =~ \|https://mega[.]nz/ ]] && (( ++n ))
+    done
+    echo "$n"
+}
+
+_join_links() {
+    local _ifs="$IFS"; IFS=';'; echo "$*"; IFS="$_ifs"
+}
+
+# Checkpoint verified links to GITHUB_ENV immediately, so a later service
+# hanging, timing out, or failing the degraded gate cannot lose links that
+# already landed. Last value wins in GITHUB_ENV.
+_checkpoint_upload_links() {
+    local expected="${1:-0}"
+    set_env "GOFILE_LINKS"         "$(_join_links "${GOFILE_LINKS[@]}")"
+    set_env "PIXELDRAIN_LINKS"     "$(_join_links "${PIXELDRAIN_LINKS[@]}")"
+    set_env "ARCHIVE_LINKS"        "$(_join_links "${ARCHIVE_LINKS[@]}")"
+    set_env "MEGA_LINKS"           "$(_join_links "${MEGA_LINKS[@]}")"
+    set_env "ST0807_LINKS"         "$(_join_links "${ST0807_LINKS[@]}")"
+    set_env "VIKINGFILE_LINKS"     "$(_join_links "${VIKINGFILE_LINKS[@]}")"
+    set_env "UPLOAD_SUCCESS_COUNT" "$UPLOAD_SUCCESS_COUNT"
+    set_env "UPLOAD_EXPECTED_COUNT" "$expected"
+    set_env "UPLOAD_TOTAL_SERVICES" "$UPLOAD_TOTAL_SERVICES"
+}
+
 upload_to_clouds() {
     log_header "MULTI-CLOUD REDUNDANCY UPLOAD"
 
@@ -1365,10 +1399,14 @@ upload_to_clouds() {
 
     local file_num=0
     local expected_total_uploads=0
+    local degraded_parts=()
+    set_env "UPLOAD_DEGRADED" "false"
+    set_env "UPLOAD_PERMANENT_OK" "false"
     for f in "${FILES[@]}"; do
         (( ++file_num ))
         if [[ ! -f "$f" ]]; then
-            log_warn "File not found: $f, skipping"
+            log_error "File not found: $f, part ${file_num} has no permanent copy"
+            degraded_parts+=("part${file_num}:missing_file")
             continue
         fi
 
@@ -1386,6 +1424,8 @@ upload_to_clouds() {
         log_separator
 
         local svc_success=0
+        local permanent_before
+        permanent_before=$(_permanent_link_count)
 
         # ── 1. Gofile (HD only) ──
         if [[ "${GOFILE_SKIP:-false}" != "true" ]]; then
@@ -1403,6 +1443,8 @@ upload_to_clouds() {
             log_info "  Gofile: Skipped (GOFILE_SKIP=true)"
         fi
 
+        _checkpoint_upload_links "$expected_total_uploads"
+
         # ── 2. Pixeldrain (HD only) ──
         if [[ "${PIXELDRAIN_SKIP:-false}" != "true" ]]; then
             (( ++expected_total_uploads ))
@@ -1418,6 +1460,8 @@ upload_to_clouds() {
         else
             log_info "  Pixeldrain: Skipped (PIXELDRAIN_SKIP=true)"
         fi
+
+        _checkpoint_upload_links "$expected_total_uploads"
 
         # ── 3. Archive.org (HD) ──
         if [[ "${ARCHIVE_SKIP:-false}" != "true" ]]; then
@@ -1435,6 +1479,8 @@ upload_to_clouds() {
             log_info "  Archive.org: Skipped (ARCHIVE_SKIP=true)"
         fi
 
+        _checkpoint_upload_links "$expected_total_uploads"
+
         # ── 4. MEGA.nz (HD) ──
         if [[ "${MEGA_SKIP:-false}" != "true" ]] && [[ -n "${MEGA_EMAIL:-}" || -n "${MEGA_SECRET_EMAIL:-}" ]]; then
             (( ++expected_total_uploads ))
@@ -1446,6 +1492,8 @@ upload_to_clouds() {
         else
             log_info "  MEGA.nz: Skipped (no credentials)" 
         fi
+
+        _checkpoint_upload_links "$expected_total_uploads"
 
         # ── 5. DropDrive (HD) [formerly 0807.st] ──
         if [[ "${DROPDRIVE_SKIP:-false}" != "true" && "${ST0807_SKIP:-false}" != "true" ]]; then
@@ -1462,6 +1510,8 @@ upload_to_clouds() {
         else
             log_info "  DropDrive: Skipped (DROPDRIVE_SKIP=true)"
         fi
+
+        _checkpoint_upload_links "$expected_total_uploads"
 
         # ── 6. VikingFile (HD) ──
         if [[ "${VIKINGFILE_SKIP:-false}" != "true" ]]; then
@@ -1480,6 +1530,11 @@ upload_to_clouds() {
         fi
 
         UPLOAD_SUCCESS_COUNT=$(( UPLOAD_SUCCESS_COUNT + svc_success ))
+        _checkpoint_upload_links "$expected_total_uploads"
+        if (( $(_permanent_link_count) <= permanent_before )); then
+            log_error "  ${part_name}: no verified permanent Archive/MEGA copy (degraded)"
+            degraded_parts+=("$part_name")
+        fi
     done
 
     log_separator
@@ -1493,38 +1548,16 @@ upload_to_clouds() {
 
     log_separator
 
-    # ── Export results ──
-    local gofile_str="" pixeldrain_str="" archive_str="" mega_str="" st0807_str="" vikingfile_str=""
-    if (( ${#GOFILE_LINKS[@]} > 0 )); then
-        local _ifs="$IFS"; IFS=';'; gofile_str="${GOFILE_LINKS[*]}"; IFS="$_ifs"
-    fi
-    if (( ${#PIXELDRAIN_LINKS[@]} > 0 )); then
-        local _ifs="$IFS"; IFS=';'; pixeldrain_str="${PIXELDRAIN_LINKS[*]}"; IFS="$_ifs"
-    fi
-    if (( ${#ARCHIVE_LINKS[@]} > 0 )); then
-        local _ifs="$IFS"; IFS=';'; archive_str="${ARCHIVE_LINKS[*]}"; IFS="$_ifs"
-    fi
-    if (( ${#MEGA_LINKS[@]} > 0 )); then
-        local _ifs="$IFS"; IFS=';'; mega_str="${MEGA_LINKS[*]}"; IFS="$_ifs"
-    fi
-    # These two were referenced by the summary below but never assigned —
-    # under set -u that aborted every successful run at the finish line.
-    if (( ${#ST0807_LINKS[@]} > 0 )); then
-        local _ifs="$IFS"; IFS=';'; st0807_str="${ST0807_LINKS[*]}"; IFS="$_ifs"
-    fi
-    if (( ${#VIKINGFILE_LINKS[@]} > 0 )); then
-        local _ifs="$IFS"; IFS=';'; vikingfile_str="${VIKINGFILE_LINKS[*]}"; IFS="$_ifs"
-    fi
-
-    set_env "GOFILE_LINKS"         "$gofile_str"
-    set_env "PIXELDRAIN_LINKS"     "$pixeldrain_str"
-    set_env "ARCHIVE_LINKS"        "$archive_str"
-    set_env "MEGA_LINKS"           "$mega_str"
-    set_env "ST0807_LINKS"         "$st0807_str"
-    set_env "VIKINGFILE_LINKS"     "$vikingfile_str"
-    set_env "UPLOAD_SUCCESS_COUNT" "$UPLOAD_SUCCESS_COUNT"
-    set_env "UPLOAD_EXPECTED_COUNT" "$expected_total_uploads"
-    set_env "UPLOAD_TOTAL_SERVICES" "$UPLOAD_TOTAL_SERVICES"
+    # Export results (final checkpoint; links were already checkpointed
+    # after every service above)
+    local gofile_str pixeldrain_str archive_str mega_str st0807_str vikingfile_str
+    gofile_str=$(_join_links "${GOFILE_LINKS[@]}")
+    pixeldrain_str=$(_join_links "${PIXELDRAIN_LINKS[@]}")
+    archive_str=$(_join_links "${ARCHIVE_LINKS[@]}")
+    mega_str=$(_join_links "${MEGA_LINKS[@]}")
+    st0807_str=$(_join_links "${ST0807_LINKS[@]}")
+    vikingfile_str=$(_join_links "${VIKINGFILE_LINKS[@]}")
+    _checkpoint_upload_links "$expected_total_uploads"
 
     local upload_elapsed=$(( $(now_epoch) - UPLOAD_START_TIME ))
     set_env "UPLOAD_ELAPSED_HUMAN" "$(format_duration_human "$upload_elapsed")"
@@ -1540,6 +1573,26 @@ upload_to_clouds() {
     [[ -n "$st0807_str"       ]] && log_ok  "  DropDrive    ✅ : ${ST0807_LINKS[*]}"
     [[ -n "$vikingfile_str"   ]] && log_ok  "  VikingFile   ✅ : ${VIKINGFILE_LINKS[*]}"
     log_separator
+
+    if (( ${#degraded_parts[@]} > 0 )); then
+        set_env "UPLOAD_DEGRADED_PARTS" "$(_join_links "${degraded_parts[@]}")"
+        if [[ "${PERMANENT_UPLOAD_REQUIRED:-true}" == "false" ]]; then
+            # Explicit test workflows only (temporary-host-only): never set
+            # this on a real recording path.
+            log_warn "Permanent-copy gate waived (PERMANENT_UPLOAD_REQUIRED=false); degraded parts: ${degraded_parts[*]}"
+        else
+            # Degraded failure: links above are checkpointed for stats/Discord,
+            # and the workflow rescue artifact + alert + red gate fire on this
+            # non-zero return. Temporary hosts alone are not success.
+            if (( UPLOAD_SUCCESS_COUNT > 0 )); then
+                set_env "UPLOAD_DEGRADED" "true"
+            fi
+            log_error "Degraded upload: part(s) without a verified permanent Archive/MEGA copy: ${degraded_parts[*]}"
+            return 1
+        fi
+    else
+        set_env "UPLOAD_PERMANENT_OK" "true"
+    fi
 
     if (( UPLOAD_SUCCESS_COUNT == 0 )); then
         log_error "All cloud uploads failed"

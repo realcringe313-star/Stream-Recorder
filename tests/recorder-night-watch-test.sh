@@ -18,7 +18,13 @@ w = yaml.safe_load(path.read_text())
 on = w.get('on', w.get(True, {}))
 
 crons = [item['cron'] for item in on['schedule']]
-assert '20 13 * * *' in crons, 'night watch must bootstrap at 6:20 PM PKT'
+# H1: the old 6:20 PM PKT slot (20 13 UTC) was dead code — the daytime
+# guard exited before the pre-window wait. Bootstrap is staggered
+# 7:53/8:33/8:47 PM PKT and the wait must cover 7:53 PM onward.
+assert '20 13 * * *' not in crons, 'dead 6:20 PM PKT bootstrap must stay removed'
+for cron, pkt in [('53 14 * * *', '7:53 PM'), ('33 15 * * *', '8:33 PM'),
+                  ('47 15 * * *', '8:47 PM')]:
+    assert cron in crons, f'night watch must bootstrap at {pkt} PKT'
 assert '20 19 * * *' in crons, 'night watch must bootstrap at 12:20 AM PKT'
 assert '20 23 * * *' in crons, 'night watch must cover the late stream tail'
 
@@ -29,6 +35,8 @@ assert 'completed' in chain.get('types', []), \
     'night watch continuation must trigger when a recorder run completes'
 
 script = w['jobs']['watch']['steps'][0]['run']
+assert 'H == 14 && M >= 53' in script, \
+    'pre-window wait must cover the 7:53 PM PKT bootstrap, not only 8 PM hour'
 assert 'stream-recorder.yml/dispatches' in script
 assert '"wait_for_live":"true"' in script
 assert '"wait_max_hours":"1"' in script

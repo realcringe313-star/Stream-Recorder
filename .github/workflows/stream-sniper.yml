@@ -219,10 +219,16 @@ jobs:
         run: bash scripts/update-links.sh
 
       - name: "❌ Notify on recording failure"
-        if: steps.lock.outputs.proceed == 'true' && steps.record.outputs.recording_success != 'true'
+        if: steps.lock.outputs.proceed == 'true' && (steps.record.outputs.recording_success != 'true' || steps.upload.outcome != 'success')
         run: |
           source scripts/utils.sh; source scripts/discord-notify.sh
-          notify_recording_failed "Sniper: recording failed after exhausting all methods" "Auto-retry dispatched." || true
+          if [[ "${UPLOAD_DEGRADED:-false}" == "true" ]]; then
+            notify_recording_failed "Sniper: upload degraded, no verified permanent Archive/MEGA copy for part(s) ${UPLOAD_DEGRADED_PARTS:-unknown}" "Temporary links checkpointed; rescue artifact preserved." || true
+          elif [[ "${RECORDING_SUCCESS:-false}" == "true" ]]; then
+            notify_recording_failed "Sniper: post-process / cloud upload failed" "Rescue artifact preserved." || true
+          else
+            notify_recording_failed "Sniper: recording failed after exhausting all methods" "Auto-retry dispatched." || true
+          fi
 
       - name: "Auto-retry"
         if: steps.lock.outputs.proceed == 'true' && steps.record.outputs.recording_success != 'true'

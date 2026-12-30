@@ -12,7 +12,9 @@
 #
 #  The fix has two independent layers:
 #    1. Several overlapping low-frequency bootstrap slots start before the
-#       observed 1:52 AM stream window, beginning at 6:20 PM PKT.
+#       9 PM PKT window, staggered at 7:53/8:33/8:47 PM PKT. (The old
+#       6:20 PM PKT slot was dead code: the daytime guard below exited
+#       before the pre-window wait, which only covered the 8 PM hour.)
 #    2. Every completed Stream Recorder run triggers this workflow through
 #       `workflow_run` (not the throttled scheduler), which starts the next
 #       recorder immediately. Once bootstrapped, coverage stays continuous
@@ -29,9 +31,9 @@ on:
   schedule:
     # PKT is UTC+5. These overlapping slots bracket the observed 1:52 AM
     # stream window; any one of them can bootstrap the event-driven chain.
-    - cron: "20 13 * * *"  # 6:20 PM PKT
-    - cron: "20 15 * * *"  # 8:20 PM PKT
-    - cron: "50 15 * * *"  # 8:50 PM PKT, waits for the 9 PM window (2026-12-22 bootstrap gap)
+    - cron: "53 14 * * *"  # 7:53 PM PKT, waits for the 9 PM window
+    - cron: "33 15 * * *"  # 8:33 PM PKT, waits for the 9 PM window
+    - cron: "47 15 * * *"  # 8:47 PM PKT, waits for the 9 PM window
     - cron: "20 17 * * *"  # 10:20 PM PKT
     - cron: "20 19 * * *"  # 12:20 AM PKT
     - cron: "20 21 * * *"  # 2:20 AM PKT
@@ -80,16 +82,18 @@ jobs:
 
           while (( $(date +%s) < END )); do
             H=$(date -u +%-H)
+            M=$(date -u +%-M)
 
             # 02:00-15:59 UTC = 7 AM-8:59 PM PKT. Stop; the recorder schedule
             # itself is silent in this window too. Exception: a bootstrap run
-            # that starts in the last hour before 9 PM PKT waits for the window
-            # instead of exiting, because GitHub cron can drop/delay the slots
-            # that were supposed to start coverage (2026-12-22: no bootstrap
-            # or recorder schedule run appeared until Muse dispatched at
-            # 9:46 PM PKT).
+            # that starts from 7:53 PM PKT waits for the window instead of
+            # exiting, because GitHub cron can drop/delay the slots that were
+            # supposed to start coverage (2026-12-22: no bootstrap or recorder
+            # schedule run appeared until Muse dispatched at 9:46 PM PKT).
+            # A delayed bootstrap landing after 9 PM PKT falls through to the
+            # dispatch loop below, so late is still useful.
             if (( H >= 2 && H < 16 )); then
-              if (( H == 15 )); then
+              if (( H == 15 || (H == 14 && M >= 53) )); then
                 echo "Before 9 PM PKT window — waiting for coverage start."
                 sleep 60
                 continue

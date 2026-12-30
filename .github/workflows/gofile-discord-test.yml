@@ -119,6 +119,7 @@ jobs:
           export MEGA_SKIP=true
           export PIXELDRAIN_SKIP=true
           export ARCHIVE_SKIP=true
+          export PERMANENT_UPLOAD_REQUIRED=false  # temporary-host-only test, C6 gate waived explicitly
           export ST0807_SKIP=true
           export DROPDRIVE_SKIP=true
           export VIKINGFILE_SKIP=false

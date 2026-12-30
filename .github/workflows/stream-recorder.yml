@@ -631,7 +631,7 @@ jobs:
 
       # ─── 11. SEND COMPLETE NOTIFICATION ─────────────────────────────────
       - name: "✅ Notify on recording complete"
-        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && steps.upload.outcome != 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome == 'success'))
+        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && (steps.upload.outcome != 'failure' || env.UPLOAD_DEGRADED == 'true')) || (steps.process.outcome != 'success' && (steps.emergency_upload.outcome == 'success' || env.UPLOAD_DEGRADED == 'true')))
         run: |
           source scripts/utils.sh
           source scripts/discord-notify.sh
@@ -639,13 +639,13 @@ jobs:
 
       # ─── 12. UPDATE STATISTICS ──────────────────────────────────────────
       - name: "Update statistics"
-        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && steps.upload.outcome != 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome == 'success'))
+        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && (steps.upload.outcome != 'failure' || env.UPLOAD_DEGRADED == 'true')) || (steps.process.outcome != 'success' && (steps.emergency_upload.outcome == 'success' || env.UPLOAD_DEGRADED == 'true')))
         continue-on-error: true
         run: bash scripts/update-stats.sh
 
       # ─── 13. ARCHIVE LINKS ──────────────────────────────────────────────
       - name: "Archive links"
-        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && steps.upload.outcome != 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome == 'success'))
+        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && (steps.upload.outcome != 'failure' || env.UPLOAD_DEGRADED == 'true')) || (steps.process.outcome != 'success' && (steps.emergency_upload.outcome == 'success' || env.UPLOAD_DEGRADED == 'true')))
         continue-on-error: true
         env:
           PASTEBIN_API_KEY: ${{ secrets.PASTEBIN_API_KEY }}
@@ -685,6 +685,9 @@ jobs:
           fail_title="Recording failed"
           if [[ "${RECORDING_SUCCESS:-false}" == "true" ]]; then
             fail_title="Post-process / cloud upload failed (0 uploads)"
+            if [[ "${UPLOAD_DEGRADED:-false}" == "true" ]]; then
+              fail_title="Upload degraded: no verified permanent Archive/MEGA copy for part(s) ${UPLOAD_DEGRADED_PARTS:-unknown} (temporary links checkpointed, rescue artifact preserved)"
+            fi
           fi
 
           # Diagnostic: single-line printf, 5 specifiers = 5 args (aligned).
@@ -693,7 +696,7 @@ jobs:
 
       # ─── 15. AUTO-RETRY ON FAILURE ────────────────────────────────────────
       - name: "Auto-retry on failure"
-        if: steps.detect.outputs.is_live == 'true' && (steps.record.outputs.recording_success != 'true' || (steps.process.outcome == 'success' && steps.upload.outcome == 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success'))
+        if: steps.detect.outputs.is_live == 'true' && env.UPLOAD_DEGRADED != 'true' && (steps.record.outputs.recording_success != 'true' || (steps.process.outcome == 'success' && steps.upload.outcome == 'failure') || (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success'))
         continue-on-error: true
         run: |
           source scripts/utils.sh
@@ -736,8 +739,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-      # C2 final gate: after preservation/alerting, a night whose recording
-      # or every upload failed must conclude FAILURE, not green, so
+      # C2/C6 final gate: after preservation/alerting, a night whose recording
+      # or every upload failed, or whose upload is degraded (a part without
+      # a verified permanent Archive/MEGA copy), must conclude FAILURE, so
       # auto-issue and watchdogs see it. Cleanup/lock-release/summary are
       # always() and still run after this step fails the job.
       - name: "Fail job if recording or all uploads failed"
@@ -748,7 +752,7 @@ jobs:
           (steps.process.outcome == 'success' && steps.upload.outcome == 'failure') ||
           (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success'))
         run: |
-          echo "::error::Recording or all cloud uploads failed; partial artifact preserved above, auto-retry dispatched."
+          echo "::error::Recording failed, all cloud uploads failed, or upload degraded without a verified permanent copy; partial artifact preserved above."
           exit 1
 
       # ─── 16. CLEANUP (ALWAYS RUNS) ───────────────────────────────────────

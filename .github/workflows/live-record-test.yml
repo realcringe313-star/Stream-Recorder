@@ -195,6 +195,7 @@ jobs:
         run: |
           export GOFILE_SKIP=false VIKINGFILE_SKIP=false DROPDRIVE_SKIP=false ST0807_SKIP=false
           export MEGA_SKIP=true PIXELDRAIN_SKIP=true ARCHIVE_SKIP=true
+          export PERMANENT_UPLOAD_REQUIRED=false  # temporary-host-only test, C6 gate waived explicitly
           export TELEGRAM_SKIP=true YOUTUBE_SKIP=true
           unset ARCHIVE_ACCESS_KEY MEGA_EMAIL
           bash scripts/upload-clouds.sh
