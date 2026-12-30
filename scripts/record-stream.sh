@@ -182,6 +182,7 @@ record_method_a() {
     [[ "$CUSTOM_DURATION_MODE" == "true" ]] && live_start_flag=""
     
     timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
         --cookies "$COOKIES_FILE" \
         --extractor-args "youtube:player_client=web_creator" \
         --user-agent "$user_agent" \
@@ -230,6 +231,7 @@ record_method_b() {
     [[ "$CUSTOM_DURATION_MODE" == "true" ]] && live_start_flag=""
     
     timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
         --cookies "$COOKIES_FILE" \
         --extractor-args "youtube:player_client=tv_embedded" \
         --user-agent "$user_agent" \
@@ -264,6 +266,7 @@ record_method_c() {
     [[ "$CUSTOM_DURATION_MODE" == "true" ]] && live_start_flag=""
     
     timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
         --extractor-args "youtube:player_client=mediaconnect" \
         --no-part \
         --no-continue \
@@ -306,6 +309,7 @@ record_method_d() {
     fi
     
     timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
         "${cookies_args[@]}" \
         --extractor-args "youtube:player_client=android_vr" \
         --no-part \
@@ -348,6 +352,7 @@ record_method_e() {
     fi
     
     timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
         "${cookies_args[@]}" \
         --extractor-args "youtube:player_client=mweb" \
         --user-agent "$mobile_ua" \
@@ -430,6 +435,7 @@ record_method_g() {
     fi
     
     timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
         "${cookies_args[@]}" \
         --no-part \
         --no-continue \
@@ -468,6 +474,7 @@ record_method_l() {
     [[ "$CUSTOM_DURATION_MODE" == "true" ]] && live_start_flag=""
 
     timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
         --extractor-args "youtube:player_client=tv_samsung" \
         --no-part \
         --no-continue \
@@ -495,6 +502,7 @@ record_method_m() {
     [[ "$CUSTOM_DURATION_MODE" == "true" ]] && live_start_flag=""
 
     timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
         --extractor-args "youtube:player_client=visionos" \
         --no-part \
         --no-continue \
@@ -536,6 +544,7 @@ record_method_n() {
     [[ "$CUSTOM_DURATION_MODE" == "true" ]] && live_start_flag=""
 
     timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+        --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
         --cookies "$COOKIES_FILE" \
         --extractor-args "youtube:player_client=tv_downgraded,web" \
         --user-agent "$user_agent" \
@@ -838,6 +847,7 @@ record_method_j() {
   # track (video-only MP4s) — feed every URL to ffmpeg instead.
   local manifest_raw
   manifest_raw=$(timeout 60 yt-dlp \
+      --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
     --no-download \
     --no-playlist \
     --no-warnings \
@@ -1130,6 +1140,7 @@ record_method_k() {
 
         local rc=0
         timeout "${MAX_RECORD_DURATION:-18000}" yt-dlp \
+            --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
             --cookies "$BROWSER_COOKIES_FILE" \
             --user-agent "$ua" \
             ${pot[@]+"${pot[@]}"} \
@@ -1156,13 +1167,151 @@ record_method_k() {
     return 1
 }
 
+# ── C4 stall supervisor ─────────────────────────────────────────────────────
+# A hung method must not hold the whole night: each method gets only the
+# REMAINING wall-clock budget, and if its output stops growing for
+# RECORD_STALL_SEC (default 120s) after capture has started, the method's
+# process tree is killed, the partial segment is preserved for validation,
+# and the cascade falls through to the next method. Startup (extraction /
+# browser mint, which legitimately writes nothing for a while) gets the
+# longer RECORD_STALL_STARTUP_SEC grace (default 300s; Method K mint alone
+# may take 240s).
+_record_remaining_budget() {
+    local now remaining
+    now=$(date +%s)
+    if [[ "${RECORD_DEADLINE_EPOCH:-}" =~ ^[0-9]+$ ]]; then
+        remaining=$(( RECORD_DEADLINE_EPOCH - now ))
+    else
+        remaining="${MAX_RECORD_DURATION:-18000}"
+    fi
+    [[ "$remaining" =~ ^-?[0-9]+$ ]] || remaining=0
+    (( remaining < 0 )) && remaining=0
+    echo "$remaining"
+}
+
+_record_output_bytes() {
+    local output_file="$1" base total=0 f sz
+    base=$(basename "${output_file%.mp4}")
+    [[ -d "${SEGMENTS_DIR:-}" ]] || { echo 0; return 0; }
+    while IFS= read -r -d '' f; do
+        sz=$(stat -c %s "$f" 2>/dev/null || echo 0)
+        [[ "$sz" =~ ^[0-9]+$ ]] && total=$(( total + sz ))
+    done < <(find "$SEGMENTS_DIR" -type f -path "*${base}*" -print0 2>/dev/null)
+    echo "$total"
+}
+
+_kill_process_tree() {
+    local pid="$1" sig="${2:-TERM}" child
+    if command -v pgrep >/dev/null 2>&1; then
+        for child in $(pgrep -P "$pid" 2>/dev/null || true); do
+            _kill_process_tree "$child" "$sig"
+        done
+    fi
+    kill -"$sig" "$pid" 2>/dev/null || true
+}
+
+# _run_method_supervised <fn> <label> <url> <output> <mlog>
+# Returns the method's status, or 124 when stall/budget-killed.
+_run_method_supervised() {
+    local fn="$1" label="$2" video_url="$3" output_file="$4" mlog="$5"
+    local remaining stall_sec startup_sec poll_sec grace_sec
+    remaining=$(_record_remaining_budget)
+    if (( remaining <= 0 )); then
+        log_warn "  Method ${label}: recording budget spent, not starting"
+        return 124
+    fi
+    stall_sec="${RECORD_STALL_SEC:-120}"
+    startup_sec="${RECORD_STALL_STARTUP_SEC:-300}"
+    poll_sec="${RECORD_STALL_POLL_SEC:-5}"
+    grace_sec="${RECORD_STALL_KILL_GRACE_SEC:-10}"
+    [[ "$stall_sec" =~ ^[0-9]+$ ]] && (( stall_sec > 0 )) || stall_sec=120
+    [[ "$startup_sec" =~ ^[0-9]+$ ]] && (( startup_sec > 0 )) || startup_sec=300
+    [[ "$poll_sec" =~ ^[0-9]+$ ]] && (( poll_sec > 0 )) || poll_sec=5
+    [[ "$grace_sec" =~ ^[0-9]+$ ]] || grace_sec=10
+    # Method K is internally supervised (ffmpeg rw_timeout, remint timeout,
+    # part-failure cap, own deadline) and stitches kparts only on exit;
+    # stall-killing it mid-remint would strand unstitched parts. The
+    # remaining-budget kill above still bounds it.
+    if [[ "$fn" == "record_method_k" ]]; then
+        stall_sec=0; startup_sec=0
+    fi
+
+    mkdir -p "$(dirname "$mlog")" "$SEGMENTS_DIR" 2>/dev/null || true
+    : > "$mlog"
+    ( export MAX_RECORD_DURATION="$remaining"; "$fn" "$video_url" "$output_file" ) >"$mlog" 2>&1 &
+    local pid=$! tail_pid=""
+    if command -v tail >/dev/null 2>&1; then
+        tail -n +1 -f "$mlog" 2>/dev/null &
+        tail_pid=$!
+    fi
+
+    local start now last_bytes bytes last_growth started_capture=false killed=""
+    start=$(date +%s); last_growth="$start"
+    last_bytes=$(_record_output_bytes "$output_file")
+    local initial_bytes="$last_bytes" last_poll=0
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep 0.05
+        now=$(date +%s)
+        if (( now - last_poll >= poll_sec )); then
+            last_poll="$now"
+            bytes=$(_record_output_bytes "$output_file")
+            if [[ "$bytes" != "$last_bytes" ]]; then
+                last_bytes="$bytes"
+                last_growth="$now"
+                (( bytes > initial_bytes )) && started_capture=true
+            fi
+        fi
+        if (( now >= ${RECORD_DEADLINE_EPOCH:-0} )) && [[ "${RECORD_DEADLINE_EPOCH:-}" =~ ^[0-9]+$ ]]; then
+            killed="budget"
+            break
+        fi
+        if (( stall_sec > 0 )) && [[ "$started_capture" == "true" ]] && (( now - last_growth >= stall_sec )); then
+            killed="stall"
+            break
+        fi
+        if (( startup_sec > 0 )) && [[ "$started_capture" != "true" ]] && (( now - start >= startup_sec )); then
+            killed="startup-stall"
+            break
+        fi
+    done
+
+    local status=0
+    if [[ -n "$killed" ]] && kill -0 "$pid" 2>/dev/null; then
+        if [[ "$killed" == "budget" ]]; then
+            log_warn "  Method ${label}: remaining recording budget spent, stopping method (partial preserved)"
+        elif [[ -n "${STREAM_VIDEO_ID:-}" ]] && is_stream_still_live "${STREAM_VIDEO_ID}" >/dev/null 2>&1; then
+            log_warn "  Method ${label}: no output growth for $(( now - last_growth ))s while stream is LIVE, killing hung method (partial preserved, falling through)"
+        else
+            log_warn "  Method ${label}: no output growth for $(( now - last_growth ))s, killing hung method (partial preserved, falling through)"
+        fi
+        _kill_process_tree "$pid" TERM
+        local waited=0
+        while kill -0 "$pid" 2>/dev/null && (( waited < grace_sec )); do
+            sleep 1; waited=$(( waited + 1 ))
+        done
+        kill -0 "$pid" 2>/dev/null && _kill_process_tree "$pid" KILL
+        wait "$pid" 2>/dev/null || true
+        status=124
+    else
+        wait "$pid" 2>/dev/null || status=$?
+    fi
+    [[ -n "$tail_pid" ]] && { kill "$tail_pid" 2>/dev/null || true; wait "$tail_pid" 2>/dev/null || true; }
+    return "$status"
+}
+
 attempt_recording() {
     local video_url="$1"
     local attempt_num="$2"
     local output_base
     output_base="${SEGMENTS_DIR}/segment_$(printf '%03d' "$attempt_num").mp4"
     
-    log_step "Recording attempt ${attempt_num}/${MAX_RECORD_ATTEMPTS:-3}"
+    # Direct callers (tests/sniper) may not set the deadline record_stream
+    # sets; bound this segment by MAX_RECORD_DURATION in that case.
+    if [[ ! "${RECORD_DEADLINE_EPOCH:-}" =~ ^[0-9]+$ ]]; then
+        RECORD_DEADLINE_EPOCH=$(( $(date +%s) + ${MAX_RECORD_DURATION:-18000} ))
+        export RECORD_DEADLINE_EPOCH
+    fi
+    log_step "Recording segment ${attempt_num} (cap ${MAX_RECORD_SEGMENTS:-50}, budget left $(_record_remaining_budget)s)"
     log_info "  URL: ${video_url}"
     log_info "  Output: ${output_base}"
     
@@ -1232,7 +1381,7 @@ attempt_recording() {
         local mlog="${RECORD_DIR}/method_logs/${fn}.log"
         local lines_before=0 lines_after=0 mstatus=0
         lines_before=$(wc -l < "$METHOD_FAILURE_LOG" 2>/dev/null || echo 0)
-        ${fn} "$video_url" "$output_base" 2>&1 | tee "$mlog" || mstatus=$?
+        _run_method_supervised "$fn" "$label" "$video_url" "$output_base" "$mlog" || mstatus=$?
 
         # Check if a valid file was produced
         local valid_file
@@ -1256,7 +1405,7 @@ attempt_recording() {
         sleep "${METHOD_RETRY_DELAY:-5}"
     done
     
-    log_error "  All ${#methods[@]} methods failed for attempt ${attempt_num}"
+    log_error "  All ${#methods[@]} methods failed for segment ${attempt_num}"
     return 1
 }
 
@@ -1382,7 +1531,7 @@ merge_segments() {
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  MAIN RECORDING ORCHESTRATOR
-#  Runs up to MAX_RECORD_ATTEMPTS, checking if stream is still live between
+#  C5: loops segments until stream confirmed ended or budget spent
 # ═══════════════════════════════════════════════════════════════════════════════
 
 record_stream() {
@@ -1405,7 +1554,13 @@ record_stream() {
     # drift from the cascade table again.
     local method_count=11
     [[ "$(browser_assist_mode)" == "off" ]] && method_count=10
-    log_info "Max Tries : ${MAX_RECORD_ATTEMPTS:-3} attempts × ${method_count} methods = $((${MAX_RECORD_ATTEMPTS:-3} * method_count)) chances"
+    # C4/C5 wall-clock budget: one deadline for the whole recording; every
+    # method gets only what remains of it (never a fresh full budget).
+    local record_budget="${MAX_RECORD_DURATION:-18000}"
+    [[ "$record_budget" =~ ^[0-9]+$ ]] && (( record_budget > 0 )) || record_budget=18000
+    RECORD_DEADLINE_EPOCH=$(( $(date +%s) + record_budget ))
+    export RECORD_DEADLINE_EPOCH
+    log_info "Budget    : ${record_budget}s wall-clock, up to ${MAX_RECORD_SEGMENTS:-50} segments × ${method_count} methods, loop until ended/budget"
     log_info "Browser   : $(browser_assist_mode) ($(browser_session_why_unavailable))"
     log_info "Started   : $(now_pkt)"
 
@@ -1539,81 +1694,99 @@ record_stream() {
         log_warn "No live chat capturer available (live_chat_recorder / chat-downloader), will try yt-dlp replay"
     fi
     
-    # ── Recording Loop ───────────────────────────────────────────────────────
-    local max_attempts="${MAX_RECORD_ATTEMPTS:-5}"
+    # ── Recording Loop (C5) ─────────────────────────────────────────────────
+    # Segments are decoupled from attempts: keep recording segment after
+    # segment until the stream is CONFIRMED ended or the wall-clock budget
+    # is spent. A generous segment cap bounds pathological flapping, and a
+    # consecutive-failure cap triggers a cooldown (not abandonment) while
+    # the stream is still live.
+    local max_segments="${MAX_RECORD_SEGMENTS:-50}"
+    [[ "$max_segments" =~ ^[0-9]+$ ]] && (( max_segments > 0 )) || max_segments=50
+    [[ "${CUSTOM_DURATION_MODE:-false}" == "true" ]] && max_segments=1
+    local max_consecutive_failures="${MAX_CONSECUTIVE_RECORD_FAILURES:-3}"
+    [[ "$max_consecutive_failures" =~ ^[0-9]+$ ]] && (( max_consecutive_failures > 0 )) || max_consecutive_failures=3
     local attempt=1
     local consecutive_failures=0
     local ever_succeeded=false
-    
-    while (( attempt <= max_attempts )); do
+
+    while (( attempt <= max_segments )); do
+        if (( $(_record_remaining_budget) <= 0 )); then
+            log_warn "Recording budget spent, stopping segment loop"
+            break
+        fi
         log_separator
-        
-        # Try to record
+
         if attempt_recording "$video_url" "$attempt"; then
             RECORDING_SUCCESS=true
             ever_succeeded=true
             consecutive_failures=0
-            log_ok "Attempt ${attempt} produced a valid recording"
+            log_ok "Segment ${attempt} produced a valid recording"
         else
             (( ++consecutive_failures ))
-            log_warn "Attempt ${attempt} failed to produce a recording (${consecutive_failures} consecutive failure(s))"
-            # If we've had 2+ consecutive failures on non-first attempt, stream is likely over
-            if (( attempt > 1 && consecutive_failures >= 2 )) && [[ "$ever_succeeded" == "true" ]]; then
-                log_info "Multiple consecutive failures after a successful segment, stream has ended"
-                break
-            fi
+            log_warn "Segment ${attempt} failed (${consecutive_failures}/${max_consecutive_failures} consecutive failure(s))"
         fi
-        
-        # ── Post-recording: decide whether to loop for another segment ────────
-        if (( attempt < max_attempts )); then
-            
-            # If custom duration mode, this was a single-shot run.
-            # Break immediately, don't loop or wait for live checks.
-            if [[ "${CUSTOM_DURATION_MODE:-false}" == "true" ]]; then
-                log_info "Custom duration mode, single-shot recording complete. Breaking loop."
-                break
+
+        if [[ "${CUSTOM_DURATION_MODE:-false}" == "true" ]]; then
+            log_info "Custom duration mode, single-shot recording complete. Breaking loop."
+            break
+        fi
+        if (( attempt >= max_segments )); then
+            log_warn "Segment cap ${max_segments} reached, stopping segment loop"
+            break
+        fi
+        if (( $(_record_remaining_budget) <= 0 )); then
+            log_warn "Recording budget spent, stopping segment loop"
+            break
+        fi
+
+        # Still live? Resume immediately (mid-stream drop / short segment).
+        log_info "Checking if stream is still live..."
+        if is_stream_still_live "$video_id" || _chat_is_actively_growing "$chat_jsonl" "$chat_raw" "${chat_pid:-}"; then
+            if (( consecutive_failures >= max_consecutive_failures )); then
+                local cooldown="${RECORD_FAILURE_COOLDOWN_SEC:-60}"
+                [[ "$cooldown" =~ ^[0-9]+$ ]] || cooldown=60
+                local remaining_now
+                remaining_now=$(_record_remaining_budget)
+                (( cooldown > remaining_now )) && cooldown="$remaining_now"
+                log_warn "Stream still LIVE after ${consecutive_failures} consecutive failures; cooling down ${cooldown}s, then retrying live cascade (not VOD rescue)"
+                (( cooldown > 0 )) && sleep "$cooldown"
+                consecutive_failures=0
+            else
+                log_info "Stream is still live, recording next segment"
             fi
-            
-            # Normal mode: check immediately first so a mid-stream drop resumes fast,
-            # then poll every 30s for up to 240s to verify the stream genuinely ended.
-            log_info "Checking if stream is still live..."
-            if [[ "$RECORDING_SUCCESS" == "true" ]]; then
+            (( ++attempt ))
+            continue
+        fi
+
+        # Not confirmed live. After a successful segment, verify the end
+        # over up to 240s before stopping (a transient detection miss must
+        # not truncate a live stream). With no segment yet, fall through
+        # to VOD rescue promptly — the VOD privates within seconds.
+        if [[ "$ever_succeeded" == "true" ]]; then
+            log_info "Waiting up to 240s (4 minutes) to verify stream truly ended..."
+            local wait_iters=0 is_ended="true"
+            while (( wait_iters < 8 )); do
+                (( $(_record_remaining_budget) <= 0 )) && break
+                sleep 30
+                (( ++wait_iters ))
                 if is_stream_still_live "$video_id" || _chat_is_actively_growing "$chat_jsonl" "$chat_raw" "${chat_pid:-}"; then
-                    log_warn "Stream is still live right after segment end! Resuming immediately..."
-                    (( ++attempt ))
-                    continue
-                fi
-                log_info "Waiting up to 240s (4 minutes) to verify stream truly ended..."
-                local wait_iters=0
-                local is_ended="true"
-                while (( wait_iters < 8 )); do
-                    sleep 30
-                    (( ++wait_iters ))
-                    if is_stream_still_live "$video_id" || _chat_is_actively_growing "$chat_jsonl" "$chat_raw" "${chat_pid:-}"; then
-                        log_warn "Stream confirmed still live during cooldown! Resuming recording loop..."
-                        is_ended="false"
-                        break
-                    fi
-                done
-                if [[ "$is_ended" == "true" ]]; then
-                    log_info "Stream has verified ended, stopping recording loop"
+                    log_warn "Stream confirmed still live during cooldown! Resuming recording loop..."
+                    is_ended="false"
                     break
                 fi
-            fi
-            
-            if is_stream_still_live "$video_id" || _chat_is_actively_growing "$chat_jsonl" "$chat_raw" "${chat_pid:-}"; then
-                log_info "Stream is still live, recording next segment"
-                (( ++attempt ))
-                continue
-            else
-                log_info "Stream has ended, stopping recording loop"
+            done
+            if [[ "$is_ended" == "true" ]]; then
+                log_info "Stream has verified ended, stopping recording loop"
                 break
             fi
+            (( ++attempt ))
+            continue
         fi
-        
-        (( ++attempt ))
+
+        log_info "Stream has ended, stopping recording loop"
+        break
     done
-    
+
     # ── Check Results ────────────────────────────────────────────────────────
     log_separator
 
@@ -1718,19 +1891,30 @@ record_stream() {
         # ─────────────────────────────────────────────────────────────────
         
         local vod_rescued=false
+        local vod_rescue_aborted_live=false
         local vod_output="${RECORD_DIR}/vod_rescue.mp4"
+        # C5: VOD rescue is ended-only and bounded by ONE total deadline
+        # (wait + every client), never per-client timeouts stacking.
+        local vod_rescue_timeout="${VOD_RESCUE_TIMEOUT_SEC:-1800}"
+        [[ "$vod_rescue_timeout" =~ ^[0-9]+$ ]] && (( vod_rescue_timeout > 0 )) || vod_rescue_timeout=1800
+        local vod_rescue_deadline=$(( $(date +%s) + vod_rescue_timeout ))
 
         # v4: VOD rescue now waits up to 30 min for the VOD to appear AND
         # tries 6 methods instead of 3. Some streamers private the VOD within
         # seconds of ending; we poll every 60s for up to 30 min, then try
         # each method.
-        log_info "Waiting up to 30 min for VOD to become available..."
+        log_info "Waiting for VOD to become available (total rescue budget ${vod_rescue_timeout}s)..."
         local vod_wait_iters=0
         local max_vod_wait=30  # 30 iterations × 60s = 30 min
         local vod_url="https://www.youtube.com/watch?v=${video_id}"
         while (( vod_wait_iters < max_vod_wait )); do
             if is_stream_still_live "$video_id"; then
-                log_warn "VOD wait: stream is STILL live, unexpected, breaking"
+                log_warn "VOD rescue: stream is STILL live, aborting rescue (live cascade owns a live stream, not VOD clients)"
+                vod_rescue_aborted_live=true
+                break
+            fi
+            if (( $(date +%s) >= vod_rescue_deadline )); then
+                log_warn "VOD rescue: total budget ${vod_rescue_timeout}s spent waiting"
                 break
             fi
             local http_code
@@ -1741,7 +1925,9 @@ record_stream() {
                 break
             fi
             log_info "VOD not yet available (HTTP $http_code), waiting 60s more... [$((vod_wait_iters + 1))/${max_vod_wait}]"
-            sleep 60
+            local vod_sleep=60 vod_left=$(( vod_rescue_deadline - $(date +%s) ))
+            (( vod_left < vod_sleep )) && vod_sleep="$vod_left"
+            (( vod_sleep > 0 )) && sleep "$vod_sleep"
             (( ++vod_wait_iters ))
         done
 
@@ -1762,6 +1948,17 @@ record_stream() {
 
         local vod_idx=0
         for row in "${vod_methods[@]}"; do
+            [[ "$vod_rescue_aborted_live" == "true" ]] && break
+            if is_stream_still_live "$video_id"; then
+                log_warn "VOD rescue: stream is STILL live, aborting rescue before client attempts"
+                vod_rescue_aborted_live=true
+                break
+            fi
+            local vod_remaining=$(( vod_rescue_deadline - $(date +%s) ))
+            if (( vod_remaining <= 0 )); then
+                log_warn "VOD rescue: total budget ${vod_rescue_timeout}s spent, skipping remaining clients"
+                break
+            fi
             local client="${row%%|*}"
             local mname="${row#*|}"
             vod_idx=$((vod_idx + 1))
@@ -1769,7 +1966,8 @@ record_stream() {
             log_info "  VOD Rescue attempt ${vod_idx}/${#vod_methods[@]}: ${mname}..."
             
             # Try downloading the full VOD (not live, just the replay)
-            if timeout 1800 yt-dlp \
+            if timeout "$vod_remaining" yt-dlp \
+                --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
                 --extractor-args "youtube:player_client=${client}" \
                 --no-part \
                 --no-continue \
@@ -1800,9 +1998,11 @@ record_stream() {
             
             # Also try with cookies if available (they might still work for VOD even if live failed)
             # Skipped entirely under PUBLIC_STREAM_ONLY=true (permanent cookieless mode)
-            if [[ "$vod_rescued" != "true" ]] && recording_cookies_allowed; then
+            vod_remaining=$(( vod_rescue_deadline - $(date +%s) ))
+            if [[ "$vod_rescued" != "true" ]] && (( vod_remaining > 0 )) && recording_cookies_allowed; then
                 log_info "  VOD Rescue retry with cookies: ${mname}..."
-                if timeout 1800 yt-dlp \
+                if timeout "$vod_remaining" yt-dlp \
+                    --socket-timeout "${YTDLP_SOCKET_TIMEOUT:-30}" --retries "${YTDLP_RETRIES:-10}" --fragment-retries "${YTDLP_FRAGMENT_RETRIES:-10}" \
                     --cookies "$COOKIES_FILE" \
                     --extractor-args "youtube:player_client=${client}" \
                     --no-part \
