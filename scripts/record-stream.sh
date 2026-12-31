@@ -584,8 +584,7 @@ validate_recorded_file() {
         if (( size >= min_bytes )); then
             found_file="$output_base"
         else
-            log_warn "  File too small ($(format_size "$size")): $output_base" >&2
-            rm -f "$output_base"
+            log_warn "  File too small ($(format_size "$size")), preserved (H4): $output_base" >&2
         fi
     fi
     
@@ -602,8 +601,7 @@ validate_recorded_file() {
                     found_file="$check_file"
                     break
                 else
-                    log_warn "  File too small ($(format_size "$size")): $check_file" >&2
-                    rm -f "$check_file"
+                    log_warn "  File too small ($(format_size "$size")), preserved (H4): $check_file" >&2
                 fi
             fi
         done
@@ -634,7 +632,7 @@ validate_recorded_file() {
         # minimal environments still record.
         if command -v ffprobe &>/dev/null; then
             if ! is_valid_video "$found_file" "$min_bytes"; then
-                log_warn "  File failed video validation (no video stream or no duration): $found_file" >&2
+                log_warn "  File failed video validation (no video stream or no duration), preserved for salvage (H4): $found_file" >&2
                 return 1
             fi
         fi
@@ -1052,7 +1050,8 @@ _record_k_continuous() {
             parts+=("$part"); fails=0
             log_info "  Method K: part $((n + 1)) saved ($(format_size "$(get_file_size "$part")"))"
         else
-            rm -f "$part"; (( ++fails ))
+            # H4: keep the invalid part for salvage/artifact, never delete.
+            (( ++fails ))
         fi
         (( ++n ))
         [[ "${CUSTOM_DURATION_MODE:-false}" == "true" ]] && break
@@ -1068,9 +1067,9 @@ _record_k_continuous() {
         need_remint=true
         (( fails > 0 )) && sleep 5
     done
-    (( ${#parts[@]} == 0 )) && { rm -rf "$parts_dir"; return 1; }
+    (( ${#parts[@]} == 0 )) && return 1
     if (( ${#parts[@]} == 1 )); then
-        mv -f "${parts[0]}" "$output_file"
+        cp -f "${parts[0]}" "$output_file"
     else
         local list="${parts_dir}/list.txt"; : > "$list"
         local p; for p in "${parts[@]}"; do printf "file '%s'\n" "$p" >> "$list"; done
@@ -1083,11 +1082,11 @@ _record_k_continuous() {
                 -movflags +faststart "$output_file"; then
             log_ok "  Method K: stitched ${#parts[@]} parts cleanly (re-encoded)"
         else
-            log_warn "  Method K: concat failed, keeping the longest part"
-            mv -f "$(ls -S "${parts[@]}" | head -1)" "$output_file"
+            log_warn "  Method K: concat failed, keeping the longest part (all parts preserved, H4)"
+            cp -f "$(ls -S "${parts[@]}" | head -1)" "$output_file"
         fi
     fi
-    rm -rf "$parts_dir"
+    # H4: parts_dir kept until cleanup/artifact; never deleted here.
     return 0
 }
 
@@ -1379,13 +1378,17 @@ attempt_recording() {
         # Discord diagnostic dump empty. tee keeps the live console output
         # while saving a per-method transcript for the failure entry below.
         local mlog="${RECORD_DIR}/method_logs/${fn}.log"
+        # H4: per-method output filename. Sharing one segment file meant
+        # the next method truncated/overwrote the previous method's
+        # partial (ffmpeg -y / yt-dlp -o), destroying salvageable capture.
+        local method_output="${output_base%.mp4}_${fn#record_method_}.mp4"
         local lines_before=0 lines_after=0 mstatus=0
         lines_before=$(wc -l < "$METHOD_FAILURE_LOG" 2>/dev/null || echo 0)
-        _run_method_supervised "$fn" "$label" "$video_url" "$output_base" "$mlog" || mstatus=$?
+        _run_method_supervised "$fn" "$label" "$video_url" "$method_output" "$mlog" || mstatus=$?
 
         # Check if a valid file was produced
         local valid_file
-        valid_file=$(validate_recorded_file "$output_base") && {
+        valid_file=$(validate_recorded_file "$method_output") && {
             log_ok "  ✅ Method ${label} succeeded!"
             RECORDED_FILES+=("$valid_file")
             _note_recording_method_for "$fn" "$label"
@@ -1396,7 +1399,7 @@ attempt_recording() {
         # logs resolve-stage context directly) — the dump must never be empty.
         lines_after=$(wc -l < "$METHOD_FAILURE_LOG" 2>/dev/null || echo 0)
         if (( lines_after == lines_before )); then
-            _log_method_failure "$label" "$mstatus" "$video_url" "$output_base" "$(tail -30 "$mlog" 2>/dev/null)"
+            _log_method_failure "$label" "$mstatus" "$video_url" "$method_output" "$(tail -30 "$mlog" 2>/dev/null)"
         fi
 
         log_warn "  Method ${label}, no valid file produced"
@@ -1413,6 +1416,29 @@ attempt_recording() {
 #  SEGMENT MERGER, Combine multiple segments into one file
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# H4: merged output must cover the summed segment durations (within
+# tolerance) before any segment may be deleted. Unverifiable (no
+# ffprobe / zero durations) counts as NOT covered: keep the segments.
+_merge_covers_segments() {
+    local output_file="$1" seg total=0 dur out_dur tol
+    command -v ffprobe >/dev/null 2>&1 || return 1
+    for seg in "${RECORDED_FILES[@]}"; do
+        dur=$(get_video_duration "$seg" 2>/dev/null || echo 0)
+        [[ "$dur" =~ ^[0-9]+$ ]] || dur=0
+        total=$(( total + dur ))
+    done
+    out_dur=$(get_video_duration "$output_file" 2>/dev/null || echo 0)
+    [[ "$out_dur" =~ ^[0-9]+$ ]] || out_dur=0
+    # Tolerance: ~1s integer truncation per segment + 1%, capped 30s.
+    tol=$(( ${#RECORDED_FILES[@]} + total / 100 )); (( tol > 30 )) && tol=30
+    if (( total > 0 && out_dur + tol >= total )); then
+        log_info "  Merge duration verified: output ${out_dur}s vs segments ${total}s"
+        return 0
+    fi
+    log_warn "  Merge duration NOT verified: output ${out_dur}s vs segments ${total}s; segments preserved (H4)"
+    return 1
+}
+
 merge_segments() {
     local output_file="$1"
     
@@ -1422,8 +1448,8 @@ merge_segments() {
     fi
     
     if [[ ${#RECORDED_FILES[@]} -eq 1 ]]; then
-        log_info "Single segment, moving to output"
-        mv "${RECORDED_FILES[0]}" "$output_file"
+        log_info "Single segment, copying to output (segment preserved, H4)"
+        cp -f "${RECORDED_FILES[0]}" "$output_file"
         return 0
     fi
     
@@ -1443,13 +1469,15 @@ merge_segments() {
     if ffmpeg -y -f concat -safe 0 -i "$concat_file" \
         -c copy -movflags +faststart \
         "$output_file" 2>/dev/null; then
-        log_ok "Segments merged successfully (lossless)"
-        # Clean up individual segments
-        for segment in "${RECORDED_FILES[@]}"; do
-            rm -f "$segment"
-        done
-        rm -f "$concat_file"
-        return 0
+        if _merge_covers_segments "$output_file"; then
+            log_ok "Segments merged successfully (lossless), duration verified"
+            for segment in "${RECORDED_FILES[@]}"; do
+                rm -f "$segment"
+            done
+            rm -f "$concat_file"
+            return 0
+        fi
+        log_warn "Merge (lossless) produced a short/unverifiable output; trying next merge, segments preserved (H4)"
     fi
     
     log_warn "Lossless merge failed, trying re-encode merge..."
@@ -1460,12 +1488,15 @@ merge_segments() {
         -c:a aac -b:a "${REENCODE_AUDIO_BITRATE:-192k}" \
         -movflags +faststart \
         "$output_file" 2>/dev/null; then
-        log_ok "Segments merged successfully (re-encoded)"
-        for segment in "${RECORDED_FILES[@]}"; do
-            rm -f "$segment"
-        done
-        rm -f "$concat_file"
-        return 0
+        if _merge_covers_segments "$output_file"; then
+            log_ok "Segments merged successfully (re-encoded), duration verified"
+            for segment in "${RECORDED_FILES[@]}"; do
+                rm -f "$segment"
+            done
+            rm -f "$concat_file"
+            return 0
+        fi
+        log_warn "Merge (re-encoded) produced a short/unverifiable output; trying next merge, segments preserved (H4)"
     fi
 
     # Fallback 2: filter_complex scale/pad + audio resample for mixed-resolution parts
@@ -1493,12 +1524,15 @@ merge_segments() {
         -c:a aac -b:a "${REENCODE_AUDIO_BITRATE:-192k}" \
         -movflags +faststart \
         "$output_file" 2>/dev/null; then
-        log_ok "Segments merged successfully (normalized filter_complex)"
-        for segment in "${RECORDED_FILES[@]}"; do
-            rm -f "$segment"
-        done
-        rm -f "$concat_file"
-        return 0
+        if _merge_covers_segments "$output_file"; then
+            log_ok "Segments merged successfully (normalized filter_complex), duration verified"
+            for segment in "${RECORDED_FILES[@]}"; do
+                rm -f "$segment"
+            done
+            rm -f "$concat_file"
+            return 0
+        fi
+        log_warn "Merge (normalized filter_complex) produced a short/unverifiable output; trying next merge, segments preserved (H4)"
     fi
     
     log_warn "Merge failed, using largest single segment"
@@ -1516,12 +1550,9 @@ merge_segments() {
     done
     
     if [[ -n "$largest_file" ]]; then
-        mv "$largest_file" "$output_file"
-        # Clean up other segments
-        for segment in "${RECORDED_FILES[@]}"; do
-            rm -f "$segment"
-        done
-        log_ok "Using largest segment: $(format_size "$largest_size")"
+        cp -f "$largest_file" "$output_file"
+        # H4: other segments preserved for salvage/artifact, never deleted.
+        log_ok "Using largest segment: $(format_size "$largest_size") (all segments preserved, H4)"
         return 0
     fi
     
@@ -1892,7 +1923,7 @@ record_stream() {
         
         local vod_rescued=false
         local vod_rescue_aborted_live=false
-        local vod_output="${RECORD_DIR}/vod_rescue.mp4"
+        local vod_output_base="${RECORD_DIR}/vod_rescue"
         # C5: VOD rescue is ended-only and bounded by ONE total deadline
         # (wait + every client), never per-client timeouts stacking.
         local vod_rescue_timeout="${VOD_RESCUE_TIMEOUT_SEC:-1800}"
@@ -1962,6 +1993,9 @@ record_stream() {
             local client="${row%%|*}"
             local mname="${row#*|}"
             vod_idx=$((vod_idx + 1))
+            # H4: per-client filename; a later client must not overwrite
+            # an earlier client's partial VOD rescue capture.
+            local vod_output="${vod_output_base}_${client}.mp4"
 
             log_info "  VOD Rescue attempt ${vod_idx}/${#vod_methods[@]}: ${mname}..."
             
@@ -1990,8 +2024,7 @@ record_stream() {
                         _note_recording_method "VOD rescue: ${mname}" "yt-dlp (post-stream VOD)" "cookieless"
                         break
                     else
-                        log_warn "  VOD file too small ($(format_size "$vod_size")), trying next method"
-                        rm -f "$vod_output"
+                        log_warn "  VOD file too small ($(format_size "$vod_size")), preserved, trying next method (H4)"
                     fi
                 fi
             fi
@@ -2025,7 +2058,7 @@ record_stream() {
                             _note_recording_method "VOD rescue (cookies): ${mname}" "yt-dlp (post-stream VOD)" "cookies"
                             break
                         else
-                            rm -f "$vod_output"
+                            log_warn "  VOD (cookies) file too small, preserved (H4): $vod_output"
                         fi
                     fi
                 fi

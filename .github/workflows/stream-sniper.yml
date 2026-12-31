@@ -52,7 +52,7 @@ env:
   # anonymous size cap. Empty = anonymous PoW upload (unchanged behaviour).
   ST0807_TOKEN: ${{ secrets.DROPDRIVE_TOKEN || secrets.ST0807_TOKEN }}
   DROPDRIVE_TOKEN: ${{ secrets.DROPDRIVE_TOKEN || secrets.ST0807_TOKEN }}
-  GH_PAT: ${{ secrets.GH_PAT }}
+  GH_PAT: ${{ secrets.GH_PAT || github.token }}
   WARP_LICENSE_KEY: ${{ secrets.WARP_LICENSE_KEY }}
   AVATAR_URL: ${{ secrets.AVATAR_URL }}
   RECORD_DIR: /tmp/stream-sniper
@@ -117,8 +117,27 @@ jobs:
             chmod 600 cookies.txt
           fi
 
+      # H3: best-effort WARP — failure must not abort before detection.
       - name: "Setup Cloudflare WARP"
+        id: warp
+        continue-on-error: true
         run: bash scripts/setup-warp.sh
+
+      - name: "Retry Cloudflare WARP once"
+        id: warp_retry
+        if: steps.warp.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          warp-cli --accept-tos disconnect 2>/dev/null || warp-cli disconnect 2>/dev/null || true
+          sleep 5
+          bash scripts/setup-warp.sh
+
+      - name: "WARP degraded, proceeding without it"
+        if: steps.warp.outcome == 'failure' && steps.warp_retry.outcome == 'failure'
+        run: |
+          echo "::warning::WARP failed after one retry; sniper proceeding DEGRADED on the raw GitHub IP."
+          echo "WARP_DEGRADED=true" >> "$GITHUB_ENV"
+          echo "WARP_CONNECTED=false" >> "$GITHUB_ENV"
 
       # ─── 1b. BROWSER BYPASS STACK (best effort) ───────────────────────────
       # Gives detection Method 5 (real Chrome) a chance to run when YouTube is

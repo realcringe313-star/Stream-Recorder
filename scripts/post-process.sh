@@ -71,7 +71,7 @@ repair_and_optimize() {
                     log_ok "  Output: $(basename "$output_file") ($(format_size "$(get_file_size "$output_file")"))"
                 else
                     log_warn "  H.264 transcode failed, keeping VP9 (file may not play inline in Safari)"
-                    rm -f "$h264_tmp"
+                    mv -f "$h264_tmp" "${h264_tmp}.invalid" 2>/dev/null || true
                 fi
             else
                 log_info "  Codec: ${vcodec}, browser compatible ✅"
@@ -79,12 +79,12 @@ repair_and_optimize() {
             fi
             return 0
         else
-            log_warn "  Remux output is invalid or corrupt"
-            rm -f "$output_file"
+            log_warn "  Remux output is invalid or corrupt, preserved as .invalid (H4)"
+            mv -f "$output_file" "${output_file}.invalid" 2>/dev/null || true
         fi
     else
-        log_warn "  Lossless remux failed"
-        rm -f "$output_file"
+        log_warn "  Lossless remux failed, partial preserved as .invalid (H4)"
+        mv -f "$output_file" "${output_file}.invalid" 2>/dev/null || true
     fi
 
     
@@ -109,12 +109,12 @@ repair_and_optimize() {
             log_info "  Output: $(basename "$output_file") ($(format_size "$(get_file_size "$output_file")"))"
             return 0
         else
-            log_warn "  Re-encode output is invalid"
-            rm -f "$output_file"
+            log_warn "  Re-encode output is invalid, preserved as .invalid (H4)"
+            mv -f "$output_file" "${output_file}.invalid" 2>/dev/null || true
         fi
     else
-        log_warn "  Re-encode failed"
-        rm -f "$output_file"
+        log_warn "  Re-encode failed, partial preserved as .invalid (H4)"
+        mv -f "$output_file" "${output_file}.invalid" 2>/dev/null || true
     fi
     
     # ── Attempt 3: Use raw file as-is ────────────────────────────────────────
@@ -248,11 +248,26 @@ smart_split() {
         done < <(find "$output_dir" -name "${base_name}_part*.mp4" -type f | sort)
         
         if (( part_count > 0 )); then
-            log_ok "  Split into ${part_count} parts"
-            set_env "RECORD_PARTS" "$part_count"
-            set_output "parts_count" "$part_count"
-            # Remove original unsplit file to save space
-            rm -f "$input_file"
+            # H4: parts must cover the input duration before the unsplit
+            # file may be deleted; a short split keeps the whole file.
+            local parts_dur=0 pd
+            for part_file in "${PROCESSED_FILES[@]}"; do
+                pd=$(get_video_duration "$part_file" 2>/dev/null || echo 0)
+                [[ "$pd" =~ ^[0-9]+$ ]] || pd=0
+                parts_dur=$(( parts_dur + pd ))
+            done
+            local split_tol=$(( part_count + duration / 100 )); (( split_tol > 30 )) && split_tol=30
+            if (( duration > 0 && parts_dur + split_tol >= duration )); then
+                log_ok "  Split into ${part_count} parts, duration verified (${parts_dur}s vs ${duration}s)"
+                set_env "RECORD_PARTS" "$part_count"
+                set_output "parts_count" "$part_count"
+                rm -f "$input_file"
+                return 0
+            fi
+            log_warn "  Split parts cover only ${parts_dur}s of ${duration}s; keeping unsplit file, parts preserved (H4)"
+            PROCESSED_FILES=("$input_file")
+            set_env "RECORD_PARTS" "1"
+            set_output "parts_count" "1"
             return 0
         else
             log_warn "  Split produced no valid parts"
@@ -314,10 +329,24 @@ post_process() {
         return 1
     fi
     
-    # Clean up raw file (if different from processed)
+    # H4: raw deleted ONLY after processed duration covers raw duration.
+    # A short processed file falls back to a raw copy; raw is preserved.
     if [[ "$raw_file" != "$processed_file" ]] && [[ -f "$raw_file" ]]; then
-        rm -f "$raw_file"
-        log_debug "Removed raw file to save disk space"
+        local raw_dur proc_dur raw_tol
+        raw_dur=$(get_video_duration "$raw_file" 2>/dev/null || echo 0)
+        proc_dur=$(get_video_duration "$processed_file" 2>/dev/null || echo 0)
+        [[ "$raw_dur" =~ ^[0-9]+$ ]] || raw_dur=0
+        [[ "$proc_dur" =~ ^[0-9]+$ ]] || proc_dur=0
+        raw_tol=$(( 2 + raw_dur / 100 )); (( raw_tol > 30 )) && raw_tol=30
+        if (( raw_dur > 0 && proc_dur + raw_tol >= raw_dur )); then
+            rm -f "$raw_file"
+            log_info "Raw removed after duration verify (processed ${proc_dur}s vs raw ${raw_dur}s)"
+        elif (( raw_dur > 0 )); then
+            log_warn "Processed ${proc_dur}s shorter than raw ${raw_dur}s; using raw copy, raw preserved (H4)"
+            cp -f "$raw_file" "$processed_file"
+        else
+            log_warn "Raw duration unverifiable; raw preserved (H4)"
+        fi
     fi
     
     # ── Stage 2: Quality Check ───────────────────────────────────────────────

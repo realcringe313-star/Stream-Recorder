@@ -92,7 +92,11 @@ env:
   # anonymous size cap. Empty = anonymous PoW upload (unchanged behaviour).
   ST0807_TOKEN: ${{ secrets.DROPDRIVE_TOKEN || secrets.ST0807_TOKEN }}
   DROPDRIVE_TOKEN: ${{ secrets.DROPDRIVE_TOKEN || secrets.ST0807_TOKEN }}
-  GH_PAT: ${{ secrets.GH_PAT }}
+  # H3: github.token fallback so a degraded (no-WARP) run can still
+  # dispatch retries/continuations and coordinate the recording lock
+  # when the GH_PAT secret is missing. Job permissions already grant
+  # contents/actions write.
+  GH_PAT: ${{ secrets.GH_PAT || github.token }}
   WARP_LICENSE_KEY: ${{ secrets.WARP_LICENSE_KEY }}
   AVATAR_URL: ${{ secrets.AVATAR_URL }}
   CATBOX_USERHASH: ${{ secrets.CATBOX_USERHASH }}
@@ -347,23 +351,35 @@ jobs:
         continue-on-error: true
         run: bash scripts/check-cookies.sh
 
-      # ─── 5c. SETUP CLOUDFLARE WARP (HARD REQUIREMENT in v4) ──────────────────
-      # Masks GitHub Actions IP. If WARP cannot install, register, connect,
-      # or change our IP, we ABORT, proceeding with raw GitHub IP is
-      # pointless because YouTube blocks every yt-dlp/ytarchive/streamlink
-      # client on it. (v4: removed `continue-on-error: true`)
+      # ─── 5c. SETUP CLOUDFLARE WARP (best-effort, H3) ───────────────────────
+      # Masks GitHub Actions IP. WARP failure must NOT hard-abort before
+      # detection: detection (RSS/redirect/browser) and some clients can
+      # still work on the raw GitHub IP, and a degraded attempt beats a
+      # guaranteed miss. Retry setup once, then proceed degraded with a
+      # loud warning; the cascade decides what actually works.
       - name: "Setup Cloudflare WARP"
         id: warp
         if: steps.disk_check.outputs.disk_ok == 'true'
+        continue-on-error: true
         run: bash scripts/setup-warp.sh
 
-      - name: "Abort, WARP failed"
+      - name: "Retry Cloudflare WARP once"
+        id: warp_retry
         if: steps.warp.outcome == 'failure'
+        continue-on-error: true
         run: |
-          echo "::error::WARP did not connect, every recording method would fail"
-          echo "::error::Aborting. Verify WARP availability in your runner region."
-          echo "::error::If WARP cannot connect, set ENABLE_WARP=false (not recommended)"
-          exit 1
+          # Disconnect first: a half-connected WARP (connected, same IP)
+          # would make setup-warp.sh early-return as "already connected".
+          warp-cli --accept-tos disconnect 2>/dev/null || warp-cli disconnect 2>/dev/null || true
+          sleep 5
+          bash scripts/setup-warp.sh
+
+      - name: "WARP degraded, proceeding without it"
+        if: steps.warp.outcome == 'failure' && steps.warp_retry.outcome == 'failure'
+        run: |
+          echo "::warning::WARP failed after one retry; proceeding DEGRADED on the raw GitHub IP. Detection and recording methods will still be attempted."
+          echo "WARP_DEGRADED=true" >> "$GITHUB_ENV"
+          echo "WARP_CONNECTED=false" >> "$GITHUB_ENV"
 
       # ─── 6. DETECT LIVE STREAM ───────────────────────────────────────────
       - name: "Detect live stream"

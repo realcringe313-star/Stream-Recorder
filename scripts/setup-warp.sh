@@ -147,7 +147,7 @@ setup_warp() {
   done
 
   if [[ "$connected" != "true" ]]; then
-    log_error "WARP failed after ${max_attempts} attempts, recording will NOT proceed"
+    log_error "WARP failed after ${max_attempts} attempts (caller retries once, then proceeds degraded)"
     set_env "WARP_CONNECTED" "false"
     set_output "warp_status" "failed"
     # v4 CHANGE: hard exit. The workflow treats non-zero as fatal.
@@ -210,8 +210,8 @@ setup_warp() {
 # Fallback only used when this script is called directly (not from workflow).
 _warp_fallback() {
   log_warn "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  log_warn "WARP setup failed, caller should treat this as fatal"
-  log_warn "YouTube WILL block raw GitHub IPs for live-stream playback"
+  log_warn "WARP setup failed; caller retries once, then proceeds degraded (H3)"
+  log_warn "Raw GitHub IP may be bot-walled; detection/cascade still attempted"
   log_warn "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   set_output "warp_status" "failed"
   set_env "WARP_CONNECTED" "false"
