@@ -39,20 +39,43 @@ get_webhook_url() {
 #  CORE WEBHOOK SENDER
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# Candidate webhooks for a channel: primary first, then fallbacks, deduped.
+# A single dead/rotated webhook must not silently eat a failure alert (H8).
+_discord_webhook_candidates() {
+    local channel_type="$1" primary
+    primary=$(get_webhook_url "$channel_type")
+    local -a urls=("$primary")
+    case "$channel_type" in
+        alerts)  urls+=("${DISCORD_WEBHOOK_URL:-}" "${DISCORD_WEBHOOK_REPORTS:-}") ;;
+        reports) urls+=("${DISCORD_WEBHOOK_URL:-}" "${DISCORD_WEBHOOK_ALERTS:-}") ;;
+        *)       urls+=("${DISCORD_WEBHOOK_URL:-}") ;;
+    esac
+    local u seen=" "
+    for u in "${urls[@]}"; do
+        [[ -z "$u" ]] && continue
+        case "$seen" in *" $u "*) continue ;; esac
+        seen+="$u "
+        printf '%s\n' "$u"
+    done
+}
+
 send_discord_webhook() {
     _discord_rate_limit
     local payload="$1"
     local channel_type="${2:-default}"
     local wait_id_file="${3:-}"
-    local webhook_url
-    webhook_url=$(get_webhook_url "$channel_type")
+    local -a candidates=()
+    mapfile -t candidates < <(_discord_webhook_candidates "$channel_type")
 
-    if [[ -z "$webhook_url" ]]; then
+    if (( ${#candidates[@]} == 0 )); then
         log_warn "No Discord webhook for '${channel_type}', skipping embed"
         return 0
     fi
 
     # ── Repeat-alert suppression (fail-open) ─────────────────────────────────
+    # Quota is only CHECKED here; it is consumed in _alert_record_delivery
+    # after Discord actually accepts the message (H8: a failed webhook used
+    # to burn the day's quota, so the retry that mattered was suppressed).
     local _digest_note=""
     if ! _alert_should_send "$channel_type" "$payload" _digest_note; then
         return 0
@@ -63,57 +86,85 @@ send_discord_webhook() {
             | . + {content: (if ($c | length) > 0 then $c + "\n" + $n else $n end)}' 2>/dev/null) || true
     fi
 
-    local req_url="$webhook_url"
-    [[ -n "$wait_id_file" ]] && req_url="${webhook_url}?wait=true"
-
-    # Write payload to temp file to avoid shell arg length limits
-    local payload_tmp out_tmp
-    payload_tmp=$(mktemp)
-    out_tmp=$(mktemp)
-    
     # SECURITY: Ping @everyone ONLY for critical alerts (live detected, failures)
     # Recordings-complete notifications are informative, not urgent - don't ping.
     if [[ "$channel_type" == "alerts" ]]; then
-        payload=$(echo "$payload" | jq '. + {content: "@everyone"}')
+        payload=$(echo "$payload" | jq '
+            (.content // "") as $c
+            | . + {content: (if ($c | length) > 0 then "@everyone\n" + $c else "@everyone" end),
+                   allowed_mentions: {parse: ["everyone"]}}')
     fi
-    
+
+    local payload_tmp out_tmp
+    payload_tmp=$(mktemp)
+    out_tmp=$(mktemp)
     printf '%s' "$payload" > "$payload_tmp"
-
-    local http_code
     local thumb_file="${LOCAL_THUMBNAIL_PATH:-}"
+    local max_attempts="${DISCORD_WEBHOOK_ATTEMPTS:-3}"
+    [[ "$max_attempts" =~ ^[1-9][0-9]*$ ]] || max_attempts=3
+    local retry_delay="${DISCORD_WEBHOOK_RETRY_DELAY_SEC:-2}"
+    [[ "$retry_delay" =~ ^[0-9]+$ ]] || retry_delay=2
 
-    # If we have a local thumbnail, send as multipart with file attachment
-    if [[ -n "$thumb_file" ]] && [[ -s "$thumb_file" ]]; then
-        log_info "  Attaching local thumbnail to Discord webhook"
-        http_code=$(curl -s -o "$out_tmp" -w '%{http_code}' \
-            --max-time 30 \
-            -F "payload_json=<${payload_tmp}" \
-            -F "files[0]=@\"${thumb_file}\";filename=thumbnail.jpg;type=image/jpeg" \
-            "$req_url" 2>/dev/null)
-    else
-        http_code=$(curl -s -o "$out_tmp" -w '%{http_code}' \
-            --max-time 30 \
-            -H "Content-Type: application/json" \
-            -d "@${payload_tmp}" \
-            "$req_url" 2>/dev/null)
-    fi
+    local webhook_url req_url http_code attempt delay retry_after
+    for webhook_url in "${candidates[@]}"; do
+        req_url="$webhook_url"
+        [[ -n "$wait_id_file" ]] && req_url="${webhook_url}?wait=true"
+        for (( attempt=1; attempt<=max_attempts; attempt++ )); do
+            if [[ -n "$thumb_file" && -s "$thumb_file" ]]; then
+                http_code=$(curl -s -o "$out_tmp" -w '%{http_code}' \
+                    --max-time 30 \
+                    -F "payload_json=<${payload_tmp}" \
+                    -F "files[0]=@\"${thumb_file}\";filename=thumbnail.jpg;type=image/jpeg" \
+                    "$req_url" 2>/dev/null) || http_code="000"
+            else
+                http_code=$(curl -s -o "$out_tmp" -w '%{http_code}' \
+                    --max-time 30 \
+                    -H "Content-Type: application/json" \
+                    -d "@${payload_tmp}" \
+                    "$req_url" 2>/dev/null) || http_code="000"
+            fi
+            [[ "$http_code" =~ ^[0-9]{3}$ ]] || http_code="000"
 
-    rm -f "$payload_tmp"
+            if [[ "$http_code" =~ ^2[0-9]{2}$ ]]; then
+                log_ok "Discord notification sent to [${channel_type}] (HTTP ${http_code})"
+                if [[ -n "$wait_id_file" ]]; then
+                    jq -r '.id // empty' "$out_tmp" > "$wait_id_file" 2>/dev/null || true
+                fi
+                rm -f "$payload_tmp" "$out_tmp"
+                _alert_record_delivery
+                return 0
+            fi
 
-    if [[ "$http_code" =~ ^2[0-9]{2}$ ]]; then
-        log_ok "Discord notification sent to [${channel_type}] (HTTP ${http_code})"
-        if [[ -n "$wait_id_file" ]]; then
-            jq -r '.id // empty' "$out_tmp" > "$wait_id_file" 2>/dev/null || true
-        fi
-        rm -f "$out_tmp"
-        return 0
-    fi
+            log_error "Discord notification FAILED (HTTP ${http_code}, attempt ${attempt}/${max_attempts})"
+            # Payload rejected: every candidate would reject it too.
+            if [[ "$http_code" == "400" ]]; then
+                rm -f "$payload_tmp" "$out_tmp"
+                _ALERT_PENDING_KEY=""
+                return 1
+            fi
+            # Dead/rotated webhook: move to the next candidate at once.
+            if [[ "$http_code" == "401" || "$http_code" == "403" || "$http_code" == "404" ]]; then
+                break
+            fi
+            if (( attempt < max_attempts )); then
+                delay=$(( retry_delay * attempt ))
+                if [[ "$http_code" == "429" ]]; then
+                    retry_after=$(jq -r '.retry_after // empty' "$out_tmp" 2>/dev/null || true)
+                    if [[ "$retry_after" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                        delay=$(awk -v r="$retry_after" 'BEGIN{d=int(r)+1; if(d>30)d=30; print d}')
+                    fi
+                fi
+                (( delay > 0 )) && sleep "$delay"
+            fi
+        done
+    done
 
-    log_error "Discord notification FAILED (HTTP ${http_code})"
     local err_body
     err_body=$(cat "$out_tmp" 2>/dev/null)
     [[ -n "$err_body" ]] && log_debug "  Discord response: ${err_body:0:300}"
-    rm -f "$out_tmp"
+    rm -f "$payload_tmp" "$out_tmp"
+    # Delivery never happened: quota stays unspent for the next attempt.
+    _ALERT_PENDING_KEY=""
     return 1
 }
 
@@ -151,11 +202,18 @@ ALERT_STATE_FILE="data/alert-state.json"
 ALERT_MAX_SENDS_PER_DAY="${ALERT_MAX_SENDS_PER_DAY:-3}"
 ALERT_WINDOW_SEC=86400
 
+_ALERT_PENDING_KEY=""
+_ALERT_PENDING_SUPPRESSED=0
+
+# Check only: never consumes quota. Sets _ALERT_PENDING_* for the delivery
+# that follows; _alert_record_delivery consumes quota after a 2xx.
 _alert_should_send() {
     local channel_type="$1"
     local payload="$2"
     local -n __ads_note_ref=$3
     __ads_note_ref=""
+    _ALERT_PENDING_KEY=""
+    _ALERT_PENDING_SUPPRESSED=0
 
     # Fail-open guards
     command -v jq >/dev/null 2>&1 || return 0
@@ -170,7 +228,7 @@ _alert_should_send() {
     state=$(github_api_read_content "$ALERT_STATE_FILE" 2>/dev/null) || state="{}"
     echo "$state" | jq -e 'type=="object"' >/dev/null 2>&1 || state="{}"
 
-    local entry win_start count suppressed last_write new_state decision
+    local entry win_start count suppressed
     entry=$(echo "$state" | jq -r --arg k "$key" '.[$k] // {}' 2>/dev/null)
     win_start=$(echo "$entry"  | jq -r '.window_start // 0' 2>/dev/null)
     count=$(echo "$entry"      | jq -r '.count // 0'       2>/dev/null)
@@ -181,29 +239,59 @@ _alert_should_send() {
         win_start=$now; count=0; suppressed=0
     fi
 
-    if (( count < ALERT_MAX_SENDS_PER_DAY )); then
-        decision="send"
-        (( ++count ))
-    else
-        decision="suppress"
+    if (( count >= ALERT_MAX_SENDS_PER_DAY )); then
         (( ++suppressed ))
-        __ads_note_ref="🔇 ${suppressed} repeat alert(s) suppressed in the last 24h (same title)"
+        local new_state
+        new_state=$(echo "$state" | jq -c \
+            --arg k "$key" --argjson ws "$win_start" --argjson c "$count" \
+            --argjson s "$suppressed" --argjson now "$now" '
+            . + { ($k): {window_start: $ws, count: $c, suppressed: $s, updated_at: $now} }
+            | with_entries(select(.value.updated_at > ($now - 172800)))' 2>/dev/null) || return 0
+        github_api_write "$ALERT_STATE_FILE" "$new_state" \
+            "Alert state: suppress (${key})" >/dev/null 2>&1 || true
+        log_warn "Repeat alert suppressed (${count}/${ALERT_MAX_SENDS_PER_DAY} delivered in window): ${title:0:80}"
+        return 1
     fi
 
+    _ALERT_PENDING_KEY="$key"
+    _ALERT_PENDING_SUPPRESSED="$suppressed"
+    if (( suppressed > 0 )); then
+        __ads_note_ref="🔇 ${suppressed} repeat alert(s) suppressed in the last 24h (same title)"
+    fi
+    return 0
+}
+
+# Consume one quota slot, only after Discord accepted the message.
+_alert_record_delivery() {
+    local key="${_ALERT_PENDING_KEY:-}"
+    local had_suppressed="${_ALERT_PENDING_SUPPRESSED:-0}"
+    _ALERT_PENDING_KEY=""
+    _ALERT_PENDING_SUPPRESSED=0
+    [[ -n "$key" ]] || return 0
+    command -v jq >/dev/null 2>&1 || return 0
+    [[ -n "${GH_PAT:-}" && -n "${GITHUB_REPOSITORY:-}" ]] || return 0
+
+    local state now entry win_start count suppressed new_state
+    now=$(date '+%s')
+    state=$(github_api_read_content "$ALERT_STATE_FILE" 2>/dev/null) || state="{}"
+    echo "$state" | jq -e 'type=="object"' >/dev/null 2>&1 || state="{}"
+    entry=$(echo "$state" | jq -r --arg k "$key" '.[$k] // {}' 2>/dev/null)
+    win_start=$(echo "$entry"  | jq -r '.window_start // 0' 2>/dev/null)
+    count=$(echo "$entry"      | jq -r '.count // 0'       2>/dev/null)
+    suppressed=$(echo "$entry" | jq -r '.suppressed // 0'  2>/dev/null)
+    if (( now - win_start >= ALERT_WINDOW_SEC )); then
+        win_start=$now; count=0; suppressed=0
+    fi
+    (( ++count ))
+    # The digest note rode along on this delivery; don't repeat it.
+    (( had_suppressed > 0 )) && suppressed=0
     new_state=$(echo "$state" | jq -c \
         --arg k "$key" --argjson ws "$win_start" --argjson c "$count" \
         --argjson s "$suppressed" --argjson now "$now" '
         . + { ($k): {window_start: $ws, count: $c, suppressed: $s, updated_at: $now} }
         | with_entries(select(.value.updated_at > ($now - 172800)))' 2>/dev/null) || return 0
-
-    # Best-effort persist; a failed write must not block the current decision
     github_api_write "$ALERT_STATE_FILE" "$new_state" \
-        "Alert state: ${decision} (${key})" >/dev/null 2>&1 || true
-
-    if [[ "$decision" == "suppress" ]]; then
-        log_warn "Repeat alert suppressed (${count}/${ALERT_MAX_SENDS_PER_DAY} sent in window): ${title:0:80}"
-        return 1
-    fi
+        "Alert state: send (${key})" >/dev/null 2>&1 || true
     return 0
 }
 
@@ -832,7 +920,9 @@ notify_recording_failed() {
             | if (.thumbnail.url == "" or (.thumbnail.url | startswith("attachment://"))) then del(.thumbnail) else . end
           )')
 
-    send_discord_webhook "$payload" "reports"
+    # H8: failures ping. Header always said ALERTS; code sent reports,
+    # where the @everyone ping never fires.
+    send_discord_webhook "$payload" "alerts"
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1028,7 +1118,7 @@ notify_system_health() {
                     timestamp: $timestamp
                 }]
             }')
-        send_discord_webhook "$payload" "reports"
+        send_discord_webhook "$payload" "alerts"
         return 0
     fi
 

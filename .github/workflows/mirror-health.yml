@@ -58,16 +58,28 @@ jobs:
       - name: "Read health result"
         id: result
         run: |
-          DEAD=$(jq -r '.summary.dead_links // 0' data/mirror-health.json)
-          DEGRADED=$(jq -r '.summary.degraded // 0' data/mirror-health.json)
-          TOTAL=$(jq -r '.summary.total // 0' data/mirror-health.json)
+          DEAD=$(jq -r '.summary.dead_links // 0' data/mirror-health.json 2>/dev/null || echo 0)
+          DEGRADED=$(jq -r '.summary.degraded // 0' data/mirror-health.json 2>/dev/null || echo 0)
+          TOTAL=$(jq -r '.summary.total // 0' data/mirror-health.json 2>/dev/null || echo 0)
           echo "dead=$DEAD" >> "$GITHUB_OUTPUT"
           echo "degraded=$DEGRADED" >> "$GITHUB_OUTPUT"
           echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
-          echo "Health: $TOTAL recordings, $DEGRADED degraded, $DEAD dead links"
+          # H7: the sweep just ran, so updated_at must be fresh. A stale
+          # timestamp means the script died before writing and this result
+          # is an old snapshot; that used to pass silently and could even
+          # trigger repair from stale data.
+          UPDATED=$(jq -r '.updated_at // empty' data/mirror-health.json 2>/dev/null || true)
+          UPDATED_EPOCH=$(date -u -d "$UPDATED" +%s 2>/dev/null || echo 0)
+          AGE=$(( $(date -u +%s) - UPDATED_EPOCH ))
+          STALE=false
+          if [[ -z "$UPDATED" ]] || (( UPDATED_EPOCH == 0 || AGE > 5400 )); then STALE=true; fi
+          echo "stale=$STALE" >> "$GITHUB_OUTPUT"
+          echo "updated_at=$UPDATED" >> "$GITHUB_OUTPUT"
+          echo "age_sec=$AGE" >> "$GITHUB_OUTPUT"
+          echo "Health: $TOTAL recordings, $DEGRADED degraded, $DEAD dead links, updated_at=$UPDATED age=${AGE}s stale=$STALE"
 
       - name: "Trigger silent auto-repair if degraded"
-        if: steps.result.outputs.degraded != '0' || steps.result.outputs.dead != '0'
+        if: steps.result.outputs.stale != 'true' && (steps.result.outputs.degraded != '0' || steps.result.outputs.dead != '0')
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
         run: |
@@ -122,3 +134,25 @@ jobs:
             bash scripts/safe-push.sh
             echo "committed mirror health"
           }
+
+      - name: "Alert mirror health stale"
+        if: always() && steps.result.outputs.stale == 'true'
+        run: |
+          echo "::error::mirror-health.json is stale (updated_at=${{ steps.result.outputs.updated_at }} age=${{ steps.result.outputs.age_sec }}s); the health sweep did not write fresh data"
+          WEBHOOK="${DISCORD_WEBHOOK_ALERTS:-${DISCORD_WEBHOOK_URL:-}}"
+          if [[ -n "$WEBHOOK" ]]; then
+            PAYLOAD=$(jq -n --arg ts "${{ steps.result.outputs.updated_at }}" \
+              '{content:"@everyone", allowed_mentions:{parse:["everyone"]},
+                embeds:[{title:"Mirror health stale",
+                         description:("mirror-health.json updated_at is " + $ts + "; the 6-hourly health sweep is not writing fresh data, so dead mirrors may be invisible."),
+                         color:15158332}]}')
+            curl -fsS --retry 3 --retry-all-errors --retry-delay 2 \
+              -H "Content-Type: application/json" -d "$PAYLOAD" "$WEBHOOK" >/dev/null \
+              || echo "stale alert webhook failed after retries"
+          fi
+
+      - name: "Fail if mirror health stale"
+        if: always() && steps.result.outputs.stale == 'true'
+        run: |
+          echo "::error::Mirror health data is stale; failing so this is not silent"
+          exit 1

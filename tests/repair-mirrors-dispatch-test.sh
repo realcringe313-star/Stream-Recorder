@@ -111,6 +111,11 @@ run_pass() {  # $@ = env assignments (FORCE_REPAIR=…, MAX_ITEMS=…)
      source "$1/scripts/repair-mirrors.sh" >/dev/null 2>&1
      # The loop deletes the downloaded source after each repair, so re-create it.
      _download_archive_file() { printf 'x' > "$FAKE_MP4"; echo "$FAKE_MP4"; }
+     # H7 seams: permanent copies alive, surviving source verifies (covered
+     # by tests/h7-h8-repair-alert-test.sh); this test is about rotation.
+     _is_archive_alive() { return 0; }
+     _is_mega_alive() { return 0; }
+     _verify_repair_source() { return 0; }
      upload_to_gofile()      { GOFILE_LINKS=("HD|https://gofile.io/d/New$RANDOM$RANDOM"); return 0; }
      upload_to_pixeldrain()  { PIXELDRAIN_LINKS=("HD|https://pixeldrain.com/u/New$RANDOM$RANDOM"); return 0; }
      upload_to_mega()        { MEGA_LINKS=("HD|https://mega.nz/file/New$RANDOM$RANDOM#k"); return 0; }

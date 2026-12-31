@@ -32,7 +32,7 @@
 set -uo pipefail
 
 SINCE=""
-CRITICAL='stream-recorder.yml cookie-health.yml cloud-refresh.yml account-keepalive.yml youtube-to-archive.yml archive-to-mega.yml deploy-pages.yml quality-check.yml'
+CRITICAL='stream-recorder.yml cookie-health.yml cloud-refresh.yml account-keepalive.yml youtube-to-archive.yml archive-to-mega.yml deploy-pages.yml quality-check.yml mirror-health.yml repair-mirrors.yml'
 FILE=""
 
 while [[ $# -gt 0 ]]; do
@@ -127,6 +127,25 @@ if [[ $RC -ne 0 ]]; then
     exit 1
 fi
 rm -f "$ERR"
+
+# H7: mirror-health freshness. The 6-hourly sweep cannot alert about its
+# own dropped schedule; this hourly watchdog can. Opt-in via env (set by
+# workflow-watchdog.yml) so fixture tests stay deterministic.
+if [[ "${MIRROR_HEALTH_CHECK:-false}" == "true" ]]; then
+    MH_FILE="${MIRROR_HEALTH_JSON:-data/mirror-health.json}"
+    MH_MAX_AGE="${MIRROR_HEALTH_MAX_AGE_SEC:-46800}"
+    MH_NOW="${MIRROR_HEALTH_NOW_EPOCH:-$(date -u +%s)}"
+    MH_UPDATED=""
+    [[ -f "$MH_FILE" ]] && MH_UPDATED=$(jq -r '.updated_at // empty' "$MH_FILE" 2>/dev/null || true)
+    MH_EPOCH=0
+    [[ -n "$MH_UPDATED" ]] && MH_EPOCH=$(date -u -d "$MH_UPDATED" +%s 2>/dev/null || echo 0)
+    # Ping at most ~4x/day while stale (hourly watchdog, 6h cadence gate),
+    # not every hour forever.
+    if (( (MH_EPOCH == 0 || MH_NOW - MH_EPOCH > MH_MAX_AGE) && (MH_NOW / 3600) % 6 == 0 )); then
+        MH_LINE="- **Mirror health**, \`stale\`, mirror-health.json updated_at=${MH_UPDATED:-missing} (max age ${MH_MAX_AGE}s); dead mirrors may be invisible"
+        FAILURES="${FAILURES:+$FAILURES$'\n'}$MH_LINE"
+    fi
+fi
 
 [[ -n "$FAILURES" ]] && printf '%s\n' "$FAILURES"
 exit 0

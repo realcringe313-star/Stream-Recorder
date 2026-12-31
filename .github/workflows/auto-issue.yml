@@ -20,6 +20,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read   # inspect run steps before auto-closing recorder issues
 
 jobs:
   ticket:
@@ -58,7 +59,33 @@ jobs:
                 await github.rest.issues.create({ owner, repo, title, body, labels: ['auto-ticket', 'bug'] });
               }
             } else if (wf.conclusion === 'success' && found) {
-              await github.rest.issues.createComment({ owner, repo, issue_number: found.number,
-                body: `✅ Recovered, "${wf.name}" succeeded again: ${wf.html_url}` });
-              await github.rest.issues.update({ owner, repo, issue_number: found.number, state: 'closed' });
+              // H8: a not-live polling run "succeeds" every hour and used to
+              // auto-close the recorder issue with no stream recorded at all.
+              // Recorder/sniper issues close only on a run that actually
+              // recorded AND uploaded (step-level proof), never on polling.
+              let recovered = true;
+              if (wf.name === 'Stream Recorder' || wf.name === 'Go-live sniper') {
+                recovered = false;
+                try {
+                  const jobs = await github.paginate(
+                    github.rest.actions.listJobsForWorkflowRun,
+                    { owner, repo, run_id: wf.id, per_page: 100 });
+                  const steps = jobs.flatMap(j => j.steps || []);
+                  const ok = name => steps.some(
+                    st => st.name === name && st.conclusion === 'success');
+                  recovered = ok('Record stream')
+                    && (ok('Upload to clouds') || ok('Emergency raw upload (if post-process failed)'))
+                    && ok('✅ Notify on recording complete');
+                } catch (e) {
+                  core.warning(`Could not inspect run steps, leaving issue open: ${e.message}`);
+                }
+                if (!recovered) {
+                  core.info(`"${wf.name}" succeeded without recording+uploading (polling run); issue #${found.number} stays open.`);
+                }
+              }
+              if (recovered) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: found.number,
+                  body: `✅ Recovered, "${wf.name}" succeeded again: ${wf.html_url}` });
+                await github.rest.issues.update({ owner, repo, issue_number: found.number, state: 'closed' });
+              }
             }

@@ -33,18 +33,23 @@ else
 fi
 # Full caller seam: upload succeeds, but persistence permanently fails.
 printf '1' > "$TMP/version"; printf '0' > "$TMP/puts"
+set +e
 OUT=$(PATH="$TMP/bin:$PATH" MOCK_STATE="$TMP" CAS=0 GH_PAT='offline-test-token' GITHUB_REPOSITORY='owner/repo' \
   MAX_ITEMS=1 MAX_ATTEMPTS=1 DESTINATIONS=gofile bash -c '
     source "$1/scripts/repair-mirrors.sh"
     _is_gofile_alive() { return 1; }
+    _is_archive_alive() { return 0; }
+    _verify_repair_source() { return 0; }
     _download_archive_file() { echo "$MOCK_STATE/fake.mp4"; }
     upload_to_gofile() { GOFILE_LINKS=("1|https://gofile.io/d/new"); }
     _update_recording_links() { return 1; }
     printf x > "$MOCK_STATE/fake.mp4"
     repair_mirrors
   ' _ "$ROOT" 2>&1)
-if grep -q 'repaired=0' <<<"$OUT"; then
-  echo 'GREEN: failed persistence does not consume a successful-repair slot'
+REPAIR_RC=$?
+set -e
+if grep -q 'repaired=0' <<<"$OUT" && (( REPAIR_RC != 0 )); then
+  echo 'GREEN: failed persistence does not consume a slot and repair exits nonzero (H7)'
 else
   echo 'RED: failed persistence was counted as a successful repair'
   grep 'Mirror repair complete' <<<"$OUT" || true

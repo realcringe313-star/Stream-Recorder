@@ -53,6 +53,7 @@ case "\$args" in
   *api.gofile.io/contents/*)       emit '{"status":"ok"}'; exit 0;;
   *pixeldrain.com/api/file/*)      [[ -n "\$WRITE_CODE" ]] && printf 200 || emit '{"success":true}'; exit 0;;
   *g.api.mega.co.nz/cs*)           emit '[{"s":12345}]'; exit 0;;
+  *archive.org/metadata/*)         emit '{"files":[{"name":"fixture.mp4"}]}'; [[ -n "\$WRITE_CODE" ]] && printf 200; exit 0;;
   *api.github.com*)                emit '{}'; exit 0;;
   *) emit ''; [[ -n "\$WRITE_CODE" ]] && printf 200; exit 0;;
 esac

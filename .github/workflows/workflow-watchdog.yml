@@ -59,6 +59,7 @@ jobs:
       - name: "Inspect workflows"
         env:
           LOOKBACK_HOURS: ${{ github.event.inputs.lookback_hours || '6' }}
+          MIRROR_HEALTH_CHECK: "true"
           GITHUB_TOKEN: ${{ github.token }}   # real fallback when GH_PAT is unset
         run: |
           set -euo pipefail
@@ -79,7 +80,7 @@ jobs:
             exit 0
           fi
 
-          WEBHOOK="${DISCORD_WEBHOOK_REPORTS:-${DISCORD_WEBHOOK_ALERTS:-${DISCORD_WEBHOOK_URL:-}}}"
+          WEBHOOK="${DISCORD_WEBHOOK_ALERTS:-${DISCORD_WEBHOOK_URL:-${DISCORD_WEBHOOK_REPORTS:-}}}"
           [[ -z "$WEBHOOK" ]] && exit 0
           # Discord caps an embed description at 4096 chars; a 400 here would
           # turn the alert itself into a failure. Keep the first ~3500 chars.
@@ -94,7 +95,7 @@ jobs:
             --arg lookback "$LOOKBACK" \
             --arg ts "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
             '{
-              content: "@everyone",
+              content: "@everyone", allowed_mentions: {parse: ["everyone"]},
               username: $username,
               avatar_url: $avatar,
               embeds: [{
@@ -104,4 +105,4 @@ jobs:
                 timestamp: $ts
               }]
             }')
-          curl -fsS -H "Content-Type: application/json" -d "$PAYLOAD" "$WEBHOOK" >/dev/null
+          curl -fsS --retry 3 --retry-all-errors --retry-delay 2 -H "Content-Type: application/json" -d "$PAYLOAD" "$WEBHOOK" >/dev/null

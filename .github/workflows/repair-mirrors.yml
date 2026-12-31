@@ -20,9 +20,9 @@ on:
         default: "6"
         type: string
       destinations:
-        description: "Comma list: gofile,pixeldrain,mega,st0807,vikingfile"
+        description: "Comma list: archive,gofile,pixeldrain,mega,st0807,vikingfile"
         required: false
-        default: "gofile,pixeldrain,mega,st0807,vikingfile"
+        default: "archive,gofile,pixeldrain,mega,st0807,vikingfile"
         type: string
       force_repair:
         description: "Force re-upload ALL mirrors of `video_id` (ignore alive checks). Requires video_id."
@@ -65,6 +65,8 @@ env:
   ST0807_TOKEN: ${{ secrets.DROPDRIVE_TOKEN || secrets.ST0807_TOKEN }}
   DROPDRIVE_TOKEN: ${{ secrets.DROPDRIVE_TOKEN || secrets.ST0807_TOKEN }}
   MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+  ARCHIVE_ACCESS_KEY: ${{ secrets.ARCHIVE_ACCESS_KEY }}
+  ARCHIVE_SECRET_KEY: ${{ secrets.ARCHIVE_SECRET_KEY }}
   MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
   DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
   DISCORD_WEBHOOK_ALERTS: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
@@ -85,7 +87,7 @@ jobs:
       - name: "Install tools"
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq curl jq aria2 bc python3
+          sudo apt-get install -y -qq curl jq aria2 bc python3 ffmpeg
           sed -i 's/\r$//' scripts/*.sh scripts/*.env 2>/dev/null || true
           chmod +x scripts/*.sh
           bash scripts/install-megatools.sh
@@ -101,7 +103,7 @@ jobs:
           # 6/day (was 3): 16 recordings are missing their 0807.st mirror
           # (2026-10-14); each repair = one Archive.org download + uploads.
           MAX_ITEMS: ${{ github.event.inputs.max_items || '6' }}
-          DESTINATIONS: ${{ github.event.inputs.destinations || 'gofile,pixeldrain,mega,st0807,vikingfile' }}
+          DESTINATIONS: ${{ github.event.inputs.destinations || 'archive,gofile,pixeldrain,mega,st0807,vikingfile' }}
           DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
         run: bash scripts/repair-mirrors.sh
 
