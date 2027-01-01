@@ -192,5 +192,9 @@ jobs:
             echo "no new chats to commit"
           else
             git commit -m "Archive live chats and publish Catbox links"
+            # chmod +x above dirties archive-chat.sh (mode change); safe-push
+            # refuses any uncommitted tracked change, which dropped the
+            # 2027-01-01 chat_url backfill commit. Restore before pushing.
+            git checkout -- scripts/archive-chat.sh
             bash scripts/safe-push.sh
           fi
