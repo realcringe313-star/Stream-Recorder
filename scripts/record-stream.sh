@@ -192,7 +192,7 @@ record_method_a() {
         $live_start_flag \
         --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
         --fixup never \
-        -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
+        -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
         --merge-output-format mp4 \
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
@@ -241,7 +241,7 @@ record_method_b() {
         $live_start_flag \
         --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
         --fixup never \
-        -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
+        -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
         --merge-output-format mp4 \
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
@@ -274,7 +274,7 @@ record_method_c() {
         $live_start_flag \
         --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
         --fixup never \
-        -f "bestvideo+bestaudio/best" \
+        -f "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
         --merge-output-format mp4 \
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
@@ -318,7 +318,7 @@ record_method_d() {
         $live_start_flag \
         --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
         --fixup never \
-        -f "bestvideo+bestaudio/best" \
+        -f "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
         --merge-output-format mp4 \
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
@@ -362,7 +362,7 @@ record_method_e() {
         $live_start_flag \
         --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
         --fixup never \
-        -f "bestvideo+bestaudio/best" \
+        -f "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
         --merge-output-format mp4 \
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
@@ -404,7 +404,7 @@ record_method_f() {
         --force \
         --stream-segment-threads 3 \
         $restart_flag \
-        "$video_url" best 2>&1 | tail -5
+        "$video_url" "1080p60,1080p,best" 2>&1 | tail -5
     
     local status=${PIPESTATUS[0]}
     [[ "$status" == "124" ]] && return 0
@@ -443,7 +443,7 @@ record_method_g() {
         $live_start_flag \
         --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
         --fixup never \
-        -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
+        -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
         --merge-output-format mp4 \
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
@@ -482,7 +482,7 @@ record_method_l() {
         $live_start_flag \
         --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
         --fixup never \
-        -f "bestvideo+bestaudio/best" \
+        -f "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
         --merge-output-format mp4 \
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
@@ -510,7 +510,7 @@ record_method_m() {
         $live_start_flag \
         --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
         --fixup never \
-        -f "bestvideo+bestaudio/best" \
+        -f "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
         --merge-output-format mp4 \
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
@@ -554,7 +554,7 @@ record_method_n() {
         $live_start_flag \
         --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
         --fixup never \
-        -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
+        -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
         --merge-output-format mp4 \
         -o "$output_file" \
         "$video_url" 2>&1 | tail -5
@@ -817,7 +817,7 @@ record_method_i() {
         --ffmpeg-copyts \
         -o "$output_file" \
         --force \
-        "$video_url" best 2>&1 | tail -10
+        "$video_url" "1080p60,1080p,best" 2>&1 | tail -10
 
     local status=${PIPESTATUS[0]}
     [[ "$status" == "124" ]] && return 0
@@ -850,7 +850,7 @@ record_method_j() {
     --no-playlist \
     --no-warnings \
     --quiet \
-    -f "best" \
+    -f "best[height<=1080]/best" \
     -g \
     "${video_url}" 2>"${err_log}") || {
     local resolve_status=$?
@@ -1150,7 +1150,7 @@ record_method_k() {
             $live_start_flag \
             --concurrent-fragments "${CONCURRENT_FRAGMENTS:-4}" \
             --fixup never \
-            -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
+            -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
             --merge-output-format mp4 \
             -o "$output_file" \
             "$video_url" 2>&1 | tail -5 || rc=$?
@@ -1199,6 +1199,18 @@ _record_output_bytes() {
     echo "$total"
 }
 
+# H6: free space (GB, integer) on the recording filesystem. df -Pk is
+# POSIX-portable; unverifiable reads as plenty so a df hiccup never kills
+# a healthy capture.
+_disk_free_gb() {
+    local kb
+    kb=$(df -Pk "${SEGMENTS_DIR:-${RECORD_DIR:-/tmp}}" 2>/dev/null | awk 'NR==2 {print $4}')
+    [[ "$kb" =~ ^[0-9]+$ ]] || { echo 9999; return 0; }
+    echo $(( kb / 1048576 ))
+}
+
+_disk_low_marker() { echo "${RECORD_DIR:-/tmp/stream-recorder}/.disk_low_stop"; }
+
 _kill_process_tree() {
     local pid="$1" sig="${2:-TERM}" child
     if command -v pgrep >/dev/null 2>&1; then
@@ -1244,6 +1256,8 @@ _run_method_supervised() {
         tail_pid=$!
     fi
 
+    local disk_floor_gb="${RECORD_DISK_FLOOR_GB:-2}"
+    [[ "$disk_floor_gb" =~ ^[0-9]+$ ]] || disk_floor_gb=2
     local start now last_bytes bytes last_growth started_capture=false killed=""
     start=$(date +%s); last_growth="$start"
     last_bytes=$(_record_output_bytes "$output_file")
@@ -1258,6 +1272,13 @@ _run_method_supervised() {
                 last_bytes="$bytes"
                 last_growth="$now"
                 (( bytes > initial_bytes )) && started_capture=true
+            fi
+            # H6: disk monitor (once per poll). Stop gracefully BEFORE
+            # ENOSPC truncates the capture; partial preserved, marker
+            # halts cascade + segment loop to finalize what we have.
+            if (( disk_floor_gb > 0 )) && (( $(_disk_free_gb) < disk_floor_gb )); then
+                killed="disk-low"
+                break
             fi
         fi
         if (( now >= ${RECORD_DEADLINE_EPOCH:-0} )) && [[ "${RECORD_DEADLINE_EPOCH:-}" =~ ^[0-9]+$ ]]; then
@@ -1276,7 +1297,11 @@ _run_method_supervised() {
 
     local status=0
     if [[ -n "$killed" ]] && kill -0 "$pid" 2>/dev/null; then
-        if [[ "$killed" == "budget" ]]; then
+        if [[ "$killed" == "disk-low" ]]; then
+            log_warn "  Method ${label}: free disk below ${disk_floor_gb} GB floor, stopping method gracefully (partial preserved, finalizing what we have)"
+            mkdir -p "$(dirname "$(_disk_low_marker)")" 2>/dev/null || true
+            : > "$(_disk_low_marker)" 2>/dev/null || true
+        elif [[ "$killed" == "budget" ]]; then
             log_warn "  Method ${label}: remaining recording budget spent, stopping method (partial preserved)"
         elif [[ -n "${STREAM_VIDEO_ID:-}" ]] && is_stream_still_live "${STREAM_VIDEO_ID}" >/dev/null 2>&1; then
             log_warn "  Method ${label}: no output growth for $(( now - last_growth ))s while stream is LIVE, killing hung method (partial preserved, falling through)"
@@ -1368,6 +1393,10 @@ attempt_recording() {
     fi
     local row fn label
     for row in "${methods[@]}"; do
+        if [[ -f "$(_disk_low_marker)" ]]; then
+            log_warn "  Disk-low stop marker present; halting method cascade to finalize captured partial (H6)"
+            break
+        fi
         fn="${row%%|*}"
         label="${row#*|}"
         log_separator
@@ -1483,7 +1512,7 @@ merge_segments() {
     log_warn "Lossless merge failed, trying re-encode merge..."
     
     # Fallback 1: re-encode merge (fast preset keeps multi-hour merges inside upload window)
-    if ffmpeg -y -f concat -safe 0 -i "$concat_file" \
+    if timeout "${MERGE_TIMEOUT_SEC:-1800}" ffmpeg -y -f concat -safe 0 -i "$concat_file" \
         -c:v libx264 -crf "${REENCODE_CRF:-18}" -preset "${REENCODE_PRESET:-veryfast}" \
         -c:a aac -b:a "${REENCODE_AUDIO_BITRATE:-192k}" \
         -movflags +faststart \
@@ -1518,7 +1547,7 @@ merge_segments() {
     done
     fc_filter+="${fc_pairs}concat=n=${#RECORDED_FILES[@]}:v=1:a=1[outv][outa]"
 
-    if ffmpeg -y "${fc_inputs[@]}" -filter_complex "$fc_filter" \
+    if timeout "${MERGE_TIMEOUT_SEC:-1800}" ffmpeg -y "${fc_inputs[@]}" -filter_complex "$fc_filter" \
         -map "[outv]" -map "[outa]" \
         -c:v libx264 -crf "${REENCODE_CRF:-18}" -preset "${REENCODE_PRESET:-veryfast}" \
         -c:a aac -b:a "${REENCODE_AUDIO_BITRATE:-192k}" \
@@ -1747,6 +1776,7 @@ record_stream() {
     local attempt=1
     local consecutive_failures=0
     local ever_succeeded=false
+    rm -f "$(_disk_low_marker)" 2>/dev/null || true
 
     while (( attempt <= max_segments )); do
         if (( $(_record_remaining_budget) <= 0 )); then
@@ -1765,6 +1795,10 @@ record_stream() {
             log_warn "Segment ${attempt} failed (${consecutive_failures}/${max_consecutive_failures} consecutive failure(s))"
         fi
 
+        if [[ -f "$(_disk_low_marker)" ]]; then
+            log_warn "Disk-low stop: finalizing captured segments instead of recording more (H6)"
+            break
+        fi
         if [[ "${CUSTOM_DURATION_MODE:-false}" == "true" ]]; then
             log_info "Custom duration mode, single-shot recording complete. Breaking loop."
             break
@@ -2024,7 +2058,7 @@ record_stream() {
                 --no-continue \
                 --no-check-certificates \
                 --no-live-from-start \
-                -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
+                -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
                 --merge-output-format mp4 \
                 -o "$vod_output" \
                 "$video_url" 2>&1 | tail -5; then
@@ -2059,7 +2093,7 @@ record_stream() {
                     --no-continue \
                     --no-check-certificates \
                     --no-live-from-start \
-                    -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best" \
+                    -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best" \
                     --merge-output-format mp4 \
                     -o "$vod_output" \
                     "$video_url" 2>&1 | tail -5; then

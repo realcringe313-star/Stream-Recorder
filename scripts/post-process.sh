@@ -54,13 +54,26 @@ repair_and_optimize() {
                 "$output_file" 2>/dev/null)
 
             if [[ "$vcodec" == "vp9" ]] || [[ "$vcodec" == "vp8" ]] || [[ "$vcodec" == "av1" ]]; then
+                # H6: a VP9 file beats no file. Skip the transcode when job
+                # time or disk headroom is short, and bound it with a
+                # timeout + veryfast so it can never eat the upload reserve.
+                local job_elapsed=0 free_gb=9999 out_bytes=0
+                [[ "${JOB_START_EPOCH:-}" =~ ^[0-9]+$ ]] && job_elapsed=$(( $(now_epoch) - JOB_START_EPOCH ))
+                free_gb=$(df -Pk "$(dirname "$output_file")" 2>/dev/null | awk 'NR==2 {print int($4/1048576)}')
+                [[ "$free_gb" =~ ^[0-9]+$ ]] || free_gb=9999
+                out_bytes=$(get_file_size "$output_file"); [[ "$out_bytes" =~ ^[0-9]+$ ]] || out_bytes=0
+                if (( job_elapsed > 300 * 60 )); then
+                    log_warn "  Skipping H.264 transcode: ${job_elapsed}s of job time used, keeping ${vcodec} to protect upload reserve (H6)"
+                elif (( free_gb * 1073741824 < out_bytes * 2 )); then
+                    log_warn "  Skipping H.264 transcode: only ${free_gb} GB free for a $(format_size "$out_bytes") file, keeping ${vcodec} (H6)"
+                else
                 log_info "  ⚠️  VP9/VP8/AV1 codec detected, transcoding to H.264 for browser compatibility..."
                 local h264_tmp="${output_file%.mp4}_h264tmp.mp4"
                 local encode_start_h264
                 encode_start_h264=$(now_epoch)
 
-                if ffmpeg -y -i "$output_file" \
-                    -c:v libx264 -crf "${REENCODE_CRF:-20}" -preset "${REENCODE_PRESET:-fast}" \
+                if timeout "${TRANSCODE_TIMEOUT_SEC:-1200}" ffmpeg -y -i "$output_file" \
+                    -c:v libx264 -crf "${REENCODE_CRF:-20}" -preset veryfast \
                     -c:a aac -b:a "${REENCODE_AUDIO_BITRATE:-192k}" \
                     -movflags +faststart \
                     "$h264_tmp" 2>/dev/null && is_valid_video "$h264_tmp"; then
@@ -70,8 +83,9 @@ repair_and_optimize() {
                     log_ok "  H.264 transcode complete in ${e2}s"
                     log_ok "  Output: $(basename "$output_file") ($(format_size "$(get_file_size "$output_file")"))"
                 else
-                    log_warn "  H.264 transcode failed, keeping VP9 (file may not play inline in Safari)"
+                    log_warn "  H.264 transcode failed/timed out, keeping VP9 (file may not play inline in Safari)"
                     mv -f "$h264_tmp" "${h264_tmp}.invalid" 2>/dev/null || true
+                fi
                 fi
             else
                 log_info "  Codec: ${vcodec}, browser compatible ✅"
@@ -94,7 +108,7 @@ repair_and_optimize() {
     local encode_start
     encode_start=$(now_epoch)
     
-    if ffmpeg -y -i "$input_file" \
+    if timeout "${TRANSCODE_TIMEOUT_SEC:-1200}" ffmpeg -y -i "$input_file" \
         -c:v libx264 -crf "${REENCODE_CRF:-18}" -preset "${REENCODE_PRESET:-medium}" \
         -c:a aac -b:a "${REENCODE_AUDIO_BITRATE:-192k}" \
         -movflags +faststart \
