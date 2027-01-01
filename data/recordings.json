@@ -30,7 +30,10 @@
     "mirrors_repaired_at": "2026-12-27T05:55:02.000Z",
     "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/75?hash=61925b",
     "main_source": "recording",
-    "vod_completeness": "ok"
+    "vod_completeness": "ok",
+    "chat_messages": 4618,
+    "chat_span_sec": 7570,
+    "chat_complete": true
   },
   {
     "video_id": "EWwKI-qjYEo",
@@ -62,7 +65,10 @@
     "cf_stream": "https://tg-stream.isthatdxture.workers.dev/?file_id=BAACAgQAAyEGAAMBAAGSP8oAA0prLwdoQvQd9LhMBLPyCxqq1V_KdAACdyoAAgXLeFFljhbRKgP0zR4E",
     "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/74?hash=a3bf26",
     "main_source": "recording",
-    "vod_completeness": "invalid"
+    "vod_completeness": "invalid",
+    "chat_messages": 5841,
+    "chat_span_sec": 9625,
+    "chat_complete": true
   },
   {
     "video_id": "kwqD3_vhcq4",
@@ -95,7 +101,10 @@
     "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/73?hash=007463",
     "main_source": "recording",
     "vod_completeness": "unknown",
-    "mirrors_repaired_at": "2026-12-30T06:28:16.000Z"
+    "mirrors_repaired_at": "2026-12-30T06:28:16.000Z",
+    "chat_messages": 4892,
+    "chat_span_sec": 12435,
+    "chat_complete": true
   },
   {
     "video_id": "A7CugxL9mzk",
@@ -128,7 +137,10 @@
     "filestream_url": "https://muslim-lantern-stream.isthatdxture.workers.dev/stream/72?hash=8efe5b",
     "mirrors_repaired_at": "2026-12-28T06:35:29.000Z",
     "main_source": "recording",
-    "vod_completeness": "unknown"
+    "vod_completeness": "unknown",
+    "chat_messages": 1565,
+    "chat_span_sec": 2336,
+    "chat_complete": true
   },
   {
     "video_id": "2LaaLcPd_kc",
