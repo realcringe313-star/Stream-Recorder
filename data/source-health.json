@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-31T14:15:01.000Z",
+  "updated_at": "2027-01-01T14:51:06.000Z",
   "dry_run": false,
   "totals": {
     "checked": 93,
-    "alive": 92,
+    "alive": 91,
     "refreshed": 84,
-    "dead": 1,
+    "dead": 2,
     "discord_messages_edited": 0
   },
   "providers": {
