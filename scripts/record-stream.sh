@@ -1673,28 +1673,36 @@ record_stream() {
         return 1
     }
 
-    # raw dump (either tool's format or Innertube JSONL) → compact replay; echoes message count.
-    # Anything else (replay fetch, retries, tool fallback) lives in ONE place:
-    # scripts/archive-chat.sh, which this function calls with --output below.
+    # Raw dumps (either tool's format or Innertube JSONL) → compact replay;
+    # echoes message count. BOTH live sources are converted and merged
+    # (multiplicity-preserving union): the first non-empty source used to
+    # win outright, so a partial live capture discarded the fuller other
+    # source and blocked the replay fallback (H9). Replay fetch/retries
+    # live in ONE place: scripts/archive-chat.sh, called with --output below.
     _chat_normalize() {
         : > "$chat_output"
         if ! command -v node >/dev/null 2>&1 || [[ ! -f "${SCRIPT_DIR}/convert-chat.mjs" ]]; then
             echo 0
             return 0
         fi
-        local src n=0
+        local src conv parts=()
         for src in "$chat_jsonl" "$chat_raw"; do
             [[ -s "$src" ]] || continue
-            node "${SCRIPT_DIR}/convert-chat.mjs" "$src" "$chat_output" >>"$chat_err" 2>&1 || continue
-            n=$(jq -r '(.messages // []) | length' "$chat_output" 2>/dev/null || echo 0)
-            if (( n > 0 )); then
-                echo "$n"
-                return 0
-            fi
+            conv="${src}.compact.json"
+            node "${SCRIPT_DIR}/convert-chat.mjs" "$src" "$conv" >>"$chat_err" 2>&1 || continue
+            [[ -s "$conv" ]] && parts+=("$conv")
         done
-        echo 0
+        (( ${#parts[@]} > 0 )) || { echo 0; return 0; }
+        python3 "${SCRIPT_DIR}/chat/chat_quality.py" merge "$chat_output" "${parts[@]}" \
+            >>"$chat_err" 2>&1 || { echo 0; return 0; }
+        jq -r '(.messages // []) | length' "$chat_output" 2>/dev/null || echo 0
     }
 
+    # Capture elapsed time is the completeness expectation: a chat ending
+    # well before the capturer stopped is partial, however many messages
+    # it holds (H9).
+    local chat_spawn_epoch
+    chat_spawn_epoch=$(date +%s)
     log_info "Spawning live chat capture in background..."
     : > "$chat_err"
     : > "$chat_replay_err"
@@ -1857,22 +1865,31 @@ record_stream() {
     fi
 
     # ── Chat validation + normalisation + fallbacks ──────────────────────────
-    # 1. convert what the background capture wrote (live_chat_recorder / chat_downloader)
-    # 2. if that is empty, run the shared capture (yt-dlp replay + retries)
+    # 1. convert + merge what the background capture wrote (both sources)
+    # 2. if that is empty OR partial vs capture elapsed time, run the shared
+    #    capture (yt-dlp replay + retries), which merges into the partial
+    #    and can never shrink it (H9)
     # 3. publish only a real replay: N>0 messages, never a bare `[]`
     local chat_msgs=0 chat_reason=""
     chat_msgs=$(_chat_normalize)
+    local chat_expected=$(( $(date +%s) - chat_spawn_epoch ))
+    (( chat_expected < 0 )) && chat_expected=0
 
     local chat_rc=0
-    if (( chat_msgs == 0 )); then
-        log_warn "Live chat capture empty or missing, fetching the replay (yt-dlp + chat-downloader)…"
+    if (( chat_msgs == 0 )) || ! python3 "${SCRIPT_DIR}/chat/chat_quality.py" stats "$chat_output" \
+            --expected-duration "$chat_expected" >/dev/null 2>&1; then
+        log_warn "Live chat capture empty/partial (${chat_msgs} messages, expected ~${chat_expected}s span), fetching the replay (yt-dlp + chat-downloader)…"
         bash "${SCRIPT_DIR}/archive-chat.sh" "$video_url" \
             --output "$chat_output" \
             --wait "${CHAT_REPLAY_WAIT:-180}" \
+            --expected-duration "$chat_expected" \
             --force >>"$chat_replay_err" 2>&1 || chat_rc=$?
         chat_msgs=0
         if [[ -s "$chat_output" ]]; then
             chat_msgs=$(jq -r '(.messages // []) | length' "$chat_output" 2>/dev/null || echo 0)
+        fi
+        if (( chat_rc == 5 )); then
+            log_warn "Chat replay still partial after merge (${chat_msgs} messages); chat-archiver will recapture"
         fi
     fi
 

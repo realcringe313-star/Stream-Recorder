@@ -43,15 +43,20 @@ grep -q 'https://raw.githubusercontent.com/realcringe313-star/Stream-Recorder/ma
   "$TMP/data/recordings.json" \
   || { echo 'RED: repo-archived chat got no chat_url without Catbox'; exit 1; }
 
-# An existing Archive.org chat_url is never overwritten by the repo copy.
-printf '%s' '[{"video_id":"abcdefghijk","chat_url":"https://archive.org/download/item/chat.json"}]' \
+# An existing chat_url is preserved only when it verifies (200+parse+count,
+# H9); serve the same chat locally as the "Archive" copy.
+mkdir -p "$TMP/www"; cp "$TMP/data/chat/$VID.json" "$TMP/www/chat.json"
+(cd "$TMP/www" && exec python3 -m http.server 18742 >/dev/null 2>&1) & SRV=$!
+trap 'rm -rf "$TMP"; kill $SRV 2>/dev/null' EXIT
+sleep 1
+printf '%s' '[{"video_id":"abcdefghijk","chat_url":"http://127.0.0.1:18742/chat.json"}]' \
   > "$TMP/data/recordings.json"
-REPO_ROOT="$TMP" CATBOX_USERHASH="" CATBOX_TEST_URL="" \
+REPO_ROOT="$TMP" CATBOX_USERHASH="" CATBOX_TEST_URL="" CHAT_VERIFY_RETRIES=1 CHAT_VERIFY_SLEEP=0 \
   "$PYTHON_BIN" "$ROOT/scripts/chat/publish-catbox.py" > "$TMP/preserve.log"
-grep -q 'https://archive.org/download/item/chat.json' "$TMP/data/recordings.json" \
-  || { echo 'RED: existing Archive chat_url was overwritten'; exit 1; }
+grep -q '127.0.0.1:18742/chat.json' "$TMP/data/recordings.json" \
+  || { echo 'RED: verified existing chat_url was overwritten'; exit 1; }
 if grep -q 'raw.githubusercontent.com' "$TMP/data/recordings.json"; then
-  echo 'RED: repo chat_url replaced the Archive chat_url'; exit 1
+  echo 'RED: repo chat_url replaced the verified chat_url'; exit 1
 fi
 
 echo 'GREEN: chat Catbox publishing stores links and skips duplicates'

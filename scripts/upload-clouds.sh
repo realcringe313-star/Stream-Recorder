@@ -622,13 +622,18 @@ publish_chat_to_repo() {
 
     # Catbox is the primary chat link. It must be uploaded before advertising
     # success, and only the compact JSON is sent there.
-    local catbox_url=""
-    if catbox_url=$(bash "$SCRIPT_DIR/catbox/upload_to_catbox.sh" "$f"); then
+    local catbox_url="" local_msgs
+    local_msgs=$(chat_message_count)
+    if catbox_url=$(bash "$SCRIPT_DIR/catbox/upload_to_catbox.sh" "$f") \
+       && { [[ -n "${CATBOX_TEST_URL:-}" ]] \
+            || python3 "$SCRIPT_DIR/chat/chat_quality.py" verify-url "$catbox_url" \
+                 --min-count "$local_msgs" >/dev/null 2>&1; }; then
+        # Only a verified (200 + parse + full count) link is advertised (H9).
         set_env "RECORD_CHAT_CATBOX" "$catbox_url"
         set_env "RECORD_CHAT_URL" "$catbox_url"
-        log_ok "Chat: uploaded to Catbox → primary chat link"
+        log_ok "Chat: uploaded to Catbox (verified ${local_msgs} messages) → primary chat link"
     else
-        log_warn "Chat: Catbox upload failed; repo/Archive fallback will be used"
+        log_warn "Chat: Catbox upload failed/unverified; repo/Archive fallback will be used"
     fi
 
     # Contents API caps a file at ~100 MB and base64 inflates by 4/3; skip the
@@ -642,6 +647,26 @@ publish_chat_to_repo() {
 
     local payload attempt max_attempts="${GH_WRITE_MAX_ATTEMPTS:-5}" rc remote merged msgs
     payload=$(jq -c . "$f") || return 1
+    # Read-merge-write from the start (H9): an existing repo replay may be
+    # fuller than this capture (earlier archiver pass); union both so the
+    # publish can never shrink it. Unreadable/malformed remote = refuse.
+    if remote=$(github_api_read_content "data/chat/${vid}.json" 2>/dev/null) && [[ -n "$remote" ]]; then
+        if ! jq -e 'type == "object" and (.messages | type == "array") and
+          (.messages | all(type == "object" and (.t | type == "number" and . >= 0) and
+            (.a | type == "string") and (.m | type == "string")))' <<< "$remote" >/dev/null 2>&1; then
+            log_warn "Chat: existing repo replay malformed; refusing to overwrite it"
+            return 1
+        fi
+        local remote_file merged_file
+        remote_file=$(mktemp /tmp/chat_remote_XXXX.json)
+        merged_file=$(mktemp /tmp/chat_merged_XXXX.json)
+        printf '%s' "$remote" > "$remote_file"
+        if python3 "$SCRIPT_DIR/chat/chat_quality.py" merge "$merged_file" "$f" "$remote_file" >/dev/null 2>&1; then
+            payload=$(jq -c . "$merged_file") || payload=$(jq -c . "$f")
+            log_info "Chat: merged with existing repo replay ($(jq '.messages | length' <<< "$payload") messages)"
+        fi
+        rm -f "$remote_file" "$merged_file"
+    fi
     for (( attempt=1; attempt<=max_attempts; attempt++ )); do
         rc=0
         github_api_write "data/chat/${vid}.json" "$payload" \

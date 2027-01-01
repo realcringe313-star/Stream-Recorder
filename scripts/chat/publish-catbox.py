@@ -7,6 +7,10 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import chat_quality
 
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parents[2]
 ROOT = pathlib.Path(os.environ.get("REPO_ROOT", str(DEFAULT_ROOT))).resolve()
@@ -20,15 +24,32 @@ def log(message: str) -> None:
 
 
 def valid_chat(path: pathlib.Path) -> int:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return 0
-    if not isinstance(data, dict):
-        return 0
-    if data.get("demo") is True or not isinstance(data.get("messages"), list):
-        return 0
-    return len(data["messages"])
+    messages = chat_quality.read_chat(path)
+    return len(messages) if messages else 0
+
+
+def chat_stats(path: pathlib.Path, rec: dict | None) -> dict:
+    messages = chat_quality.read_chat(path) or []
+    return chat_quality.stats(
+        messages,
+        expected_duration=float((rec or {}).get("duration_sec") or 0),
+        expected_count=int((rec or {}).get("chat_messages") or 0),
+    )
+
+
+def verify_link(url: str, min_count: int) -> dict:
+    """chat_url is only trusted after 200 + parse + count (H9)."""
+    if os.environ.get("CATBOX_TEST_URL"):
+        return {"ok": True, "count": min_count, "complete": True}
+    retries = max(1, int(os.environ.get("CHAT_VERIFY_RETRIES", "3")))
+    result = {"ok": False, "count": 0}
+    for attempt in range(retries):
+        result = chat_quality.verify_url(url, min_count=min_count)
+        if result["ok"]:
+            return result
+        if attempt + 1 < retries:
+            time.sleep(float(os.environ.get("CHAT_VERIFY_SLEEP", "5")))
+    return result
 
 
 def repo_chat_url(vid: str) -> str:
@@ -49,9 +70,36 @@ def ensure_chat_urls(records: list[dict], by_id: dict) -> int:
         if len(vid) != 11 or valid_chat(path) <= 0:
             continue
         rec = by_id.get(vid)
-        if rec is not None and not str(rec.get("chat_url", "")).strip():
+        if rec is None:
+            continue
+        st = chat_stats(path, rec)
+        # Expected count/span for future completeness checks; the recorded
+        # count only ever grows, so a smaller capture cannot lower the bar.
+        if st["count"] > int(rec.get("chat_messages") or 0):
+            rec["chat_messages"] = st["count"]
+            changed += 1
+        span = round(st["span"])
+        if span != int(rec.get("chat_span_sec") or 0):
+            rec["chat_span_sec"] = span
+            changed += 1
+        if bool(rec.get("chat_complete")) != st["complete"]:
+            rec["chat_complete"] = st["complete"]
+            changed += 1
+        existing = str(rec.get("chat_url", "")).strip()
+        if not existing:
             rec["chat_url"] = repo_chat_url(vid)
             changed += 1
+        elif existing != repo_chat_url(vid):
+            # Keep an Archive/Catbox link only if it verifies AND holds at
+            # least as many messages as the repo copy; a dead or smaller
+            # link is replaced by the repo copy, never the reverse (H9).
+            verified = verify_link(existing, min_count=1)
+            if not verified["ok"] or verified["count"] < st["count"]:
+                log(f"{vid}: chat_url unverified/smaller "
+                    f"({verified['count']} vs repo {st['count']}), "
+                    "pointing at repo copy")
+                rec["chat_url"] = repo_chat_url(vid)
+                changed += 1
     if changed and records:
         tmp = RECORDINGS.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(records, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -133,18 +181,32 @@ def main() -> int:
             continue
         rec = by_id.get(vid)
         existing = str((rec or {}).get("chat_url", ""))
+        if existing and not existing.startswith("https://files.catbox.moe/"):
+            # A fuller verified Archive copy outranks uploading the
+            # (possibly partial) repo copy over its link.
+            verified = verify_link(existing, min_count=1)
+            if verified["ok"] and verified["count"] > count:
+                log(f"{vid}: existing chat_url fuller "
+                    f"({verified['count']} > repo {count}), keeping it")
+                skipped += 1
+                continue
         if existing.startswith("https://files.catbox.moe/"):
-            skipped += 1
-            continue
+            # Skip only a verified Catbox copy holding the full chat; a
+            # dead/smaller one is re-uploaded and replaced (H9).
+            if verify_link(existing, min_count=count)["ok"]:
+                skipped += 1
+                continue
+            log(f"{vid}: existing Catbox chat unverified/smaller, re-uploading")
         url = upload(path)
-        if not url:
+        if not url or not verify_link(url, min_count=count)["ok"]:
             failed += 1
+            log(f"{vid}: Catbox upload unverified, keeping repo copy link")
             continue
         uploaded += 1
         if rec is not None:
             rec["chat_url"] = url
             rec["catbox_chat"] = url
-        log(f"{vid}: {count} messages -> Catbox")
+        log(f"{vid}: {count} messages -> Catbox (verified)")
 
     if uploaded and records:
         tmp = RECORDINGS.with_suffix(".json.tmp")

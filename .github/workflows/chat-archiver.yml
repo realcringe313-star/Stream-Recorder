@@ -79,7 +79,7 @@ jobs:
           python3 -c "import chat_downloader; print('chat-downloader available')" 2>/dev/null \
             || echo "::warning::chat-downloader unavailable, yt-dlp is the only capture path"
 
-      - name: Capture missing chats (newest first, privates race the clock)
+      - name: Capture missing/incomplete chats (all recordings, newest first)
         if: steps.gate.outputs.run == 'true'
         run: |
           chmod +x scripts/archive-chat.sh
@@ -90,26 +90,43 @@ jobs:
             exit 1
           fi
 
-          total=0; existing=0; archived=0; private=0; missing=0; tooling_err=0
-          # newest recordings first: they are the most likely still-public
-          while read -r vid url chat_url; do
+          total=0; existing=0; archived=0; private=0; missing=0; incomplete=0; tooling_err=0
+          # Scan EVERY recording, newest first (privates race the clock).
+          # The old newest-six cap meant an incomplete chat older than six
+          # recordings was never recaptured (H9). CHAT_MAX_ITEMS>0 caps the
+          # scan only when explicitly set (tests / emergencies).
+          while IFS=$'\t' read -r vid url chat_url duration expected_count; do
             [[ -z "$vid" && -z "$url" ]] && continue
             total=$((total + 1))
 
-            # A file only counts when it holds messages: `[]` is a failed
-            # capture, and the old `-s` check let it block every retry.
-            # `demo: true` is the dashboard's sample replay — not a real capture
-            if jq -e '(.demo != true) and (((.messages // []) | length) > 0)' "data/chat/$vid.json" > /dev/null 2>&1 || [[ -n "${chat_url:-}" ]]; then
-              echo "already archived: $vid"
+            # Complete = span/count cover the expectation, not merely >0
+            # messages, and a chat_url only counts after 200+parse+count
+            # verification. A partial local file or a dead/smaller link
+            # falls through to recapture + merge, never blocks it (H9).
+            if python3 scripts/chat/chat_quality.py stats "data/chat/$vid.json" \
+                 --expected-duration "${duration:-0}" \
+                 --expected-count "${expected_count:-0}" > /dev/null 2>&1; then
+              echo "already archived complete: $vid"
+              existing=$((existing + 1))
+              continue
+            fi
+            if [[ -n "${chat_url:-}" ]] && python3 scripts/chat/chat_quality.py verify-url "$chat_url" \
+                 --expected-duration "${duration:-0}" \
+                 --expected-count "${expected_count:-0}" > /dev/null 2>&1; then
+              echo "already archived complete at chat_url: $vid"
               existing=$((existing + 1))
               continue
             fi
 
-            echo "→ trying: $vid"
+            echo "→ trying: $vid (expected ${duration:-0}s / ${expected_count:-0} messages)"
             rc=0
-            ./scripts/archive-chat.sh "$url" --wait 120 || rc=$?
+            CHAT_SEED_URL="${chat_url:-}" ./scripts/archive-chat.sh "$url" --wait 120 \
+              --expected-duration "${duration:-0}" \
+              --expected-count "${expected_count:-0}" || rc=$?
             case "$rc" in
               0) archived=$((archived + 1)) ;;
+              5) incomplete=$((incomplete + 1))
+                 echo "::warning title=Live chat partial::$vid — partial kept, will recapture ($url)" ;;
               4) private=$((private + 1))
                  echo "private/unavailable on YouTube: $vid ($url)" ;;
               3) tooling_err=$((tooling_err + 1))
@@ -117,8 +134,8 @@ jobs:
               *) missing=$((missing + 1))
                  echo "::warning title=Live chat not archived::$vid — no replay available yet ($url)" ;;
             esac
-          done < <(jq -r 'sort_by(.date) | reverse | .[] | "\(.video_id) \(.video_url) \(.chat_url // "")"' data/recordings.json \
-                   | head -n "${CHAT_MAX_ITEMS:-6}")
+          done < <(jq -r 'sort_by(.date) | reverse | .[] | [.video_id, .video_url, (.chat_url // ""), (.duration_sec // 0), (.chat_messages // 0)] | @tsv' data/recordings.json \
+                   | if [[ "${CHAT_MAX_ITEMS:-0}" =~ ^[0-9]+$ ]] && (( ${CHAT_MAX_ITEMS:-0} > 0 )); then head -n "$CHAT_MAX_ITEMS"; else cat; fi)
 
           {
             echo "### 💬 Live chat archive"
@@ -130,15 +147,17 @@ jobs:
             echo "| Newly archived | ${archived} |"
             echo "| Private / unavailable | ${private} |"
             echo "| No replay available (public) | ${missing} |"
+            echo "| Partial, recapture pending | ${incomplete} |"
             echo "| Tooling errors | ${tooling_err} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "checked=${total} archived=${archived} existing=${existing} private=${private} missing=${missing} tooling_err=${tooling_err}"
+          echo "checked=${total} archived=${archived} existing=${existing} private=${private} missing=${missing} incomplete=${incomplete} tooling_err=${tooling_err}"
           echo "total=${total}" >> "$GITHUB_OUTPUT"
           echo "archived=${archived}" >> "$GITHUB_OUTPUT"
           echo "existing=${existing}" >> "$GITHUB_OUTPUT"
           echo "private=${private}" >> "$GITHUB_OUTPUT"
           echo "missing=${missing}" >> "$GITHUB_OUTPUT"
+          echo "incomplete=${incomplete}" >> "$GITHUB_OUTPUT"
 
           if (( tooling_err > 0 )); then
             echo "::error::chat capture tooling failed on ${tooling_err} recording(s)"

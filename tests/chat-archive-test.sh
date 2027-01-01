@@ -155,11 +155,11 @@ echo "$OUT" | sed 's/^/     /'
 [[ "$(jq -r '.messages[0] | has("t") and has("a") and has("m")' "$FIX/chat/$VID.json" 2>/dev/null)" == "true" ]] \
     && ok "compact schema {t,a,m} (what the dashboard replay reads)" || bad "wrong schema"
 
-echo "── archive-chat.sh: existing replay is kept ──"
-before=$(md5sum "$FIX/chat/$VID.json" | cut -d' ' -f1)
+echo "── archive-chat.sh: existing replay is merged, never shrunk (H9) ──"
 OUT=$(PATH="$FIX/bin:$PATH" CHAT_DIR="$FIX/chat" MOCK_CHAT_MESSAGES=9 bash "$ARCHIVE" "$VID" 2>&1); RC=$?
-after=$(md5sum "$FIX/chat/$VID.json" | cut -d' ' -f1)
-[[ $RC -eq 0 && "$before" == "$after" ]] && ok "second run leaves the archived replay untouched" || bad "existing replay was overwritten (rc=$RC)"
+[[ $RC -eq 0 ]] && ok "second run recaptures instead of trusting >0 messages" || bad "second run rc=$RC"
+[[ "$(jq -r '.messages | length' "$FIX/chat/$VID.json" 2>/dev/null || echo 0)" == "9" ]] \
+    && ok "fuller capture merged in (3 -> 9, nothing lost)" || bad "merge lost messages"
 
 echo "── a demo fixture is not an archived chat ──"
 VIDD="DEMOVID0001"
