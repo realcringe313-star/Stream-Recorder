@@ -703,21 +703,14 @@ jobs:
         continue-on-error: true
         run: bash scripts/upload-clouds.sh recording-backup
 
-      # ─── 11. SEND COMPLETE NOTIFICATION ─────────────────────────────────
-      - name: "✅ Notify on recording complete"
-        if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && (steps.upload.outcome != 'failure' || env.UPLOAD_DEGRADED == 'true')) || (steps.process.outcome != 'success' && (steps.emergency_upload.outcome == 'success' || env.UPLOAD_DEGRADED == 'true')))
-        run: |
-          source scripts/utils.sh
-          source scripts/discord-notify.sh
-          notify_recording_complete
-
-      # ─── 12. UPDATE STATISTICS ──────────────────────────────────────────
+      # ─── 11. PERSIST INDEX BEFORE NOTIFYING (H10) ──────────────────────────────────────────
       - name: "Update statistics"
+        id: index
         if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && (steps.upload.outcome != 'failure' || env.UPLOAD_DEGRADED == 'true')) || (steps.process.outcome != 'success' && (steps.emergency_upload.outcome == 'success' || env.UPLOAD_DEGRADED == 'true')))
         continue-on-error: true
         run: bash scripts/update-stats.sh
 
-      # ─── 13. ARCHIVE LINKS ──────────────────────────────────────────────
+      # ─── 12. ARCHIVE LINKS ──────────────────────────────────────────────
       - name: "Archive links"
         if: steps.record.outputs.recording_success == 'true' && ((steps.process.outcome == 'success' && (steps.upload.outcome != 'failure' || env.UPLOAD_DEGRADED == 'true')) || (steps.process.outcome != 'success' && (steps.emergency_upload.outcome == 'success' || env.UPLOAD_DEGRADED == 'true')))
         continue-on-error: true
@@ -731,6 +724,14 @@ jobs:
             bash scripts/update-links.sh
             python3 scripts/format_and_upload_pastes.py || true
           fi
+
+      # ─── 13. SEND COMPLETE NOTIFICATION (after index persisted, H10) ─────────────────────────────────
+      - name: "✅ Notify on recording complete"
+        if: steps.record.outputs.recording_success == 'true' && steps.index.outcome == 'success' && ((steps.process.outcome == 'success' && (steps.upload.outcome != 'failure' || env.UPLOAD_DEGRADED == 'true')) || (steps.process.outcome != 'success' && (steps.emergency_upload.outcome == 'success' || env.UPLOAD_DEGRADED == 'true')))
+        run: |
+          source scripts/utils.sh
+          source scripts/discord-notify.sh
+          notify_recording_complete
 
       # ─── 14. SEND FAILED NOTIFICATION (with diagnostics) ─────────────────
       # v4: include WHY each method failed. Was: "All recording methods failed"
@@ -824,9 +825,10 @@ jobs:
           steps.lock.outputs.proceed != 'false' &&
           (steps.record.outputs.recording_success != 'true' ||
           (steps.process.outcome == 'success' && steps.upload.outcome == 'failure') ||
-          (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success'))
+          (steps.process.outcome != 'success' && steps.emergency_upload.outcome != 'success') ||
+          (steps.record.outputs.recording_success == 'true' && steps.index.outcome == 'failure'))
         run: |
-          echo "::error::Recording failed, all cloud uploads failed, or upload degraded without a verified permanent copy; partial artifact preserved above."
+          echo "::error::Recording failed, all cloud uploads failed, upload degraded without a verified permanent copy, or index persistence failed after upload; partial artifact preserved above."
           exit 1
 
       # ─── 16. CLEANUP (ALWAYS RUNS) ───────────────────────────────────────

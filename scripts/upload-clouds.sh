@@ -1349,6 +1349,29 @@ _join_links() {
 # Checkpoint verified links to GITHUB_ENV immediately, so a later service
 # hanging, timing out, or failing the degraded gate cannot lose links that
 # already landed. Last value wins in GITHUB_ENV.
+# H10: persist a provisional index entry as soon as a verified permanent
+# (Archive/MEGA) copy exists, refreshed after each host, so a job killed
+# during later uploads still leaves the night visible to repair/health.
+# Best-effort: a failed provisional write never fails the upload; the final
+# update-stats write (index_status=complete) remains authoritative.
+_INDEX_PROVISIONAL_SIG=""
+_persist_provisional_index() {
+    [[ "${PERMANENT_UPLOAD_REQUIRED:-true}" == "false" ]] && return 0
+    [[ -z "${STREAM_VIDEO_ID:-}" ]] && return 0
+    (( $(_permanent_link_count) > 0 )) || return 0
+    local sig
+    sig="$(_join_links "${GOFILE_LINKS[@]}")|$(_join_links "${PIXELDRAIN_LINKS[@]}")|$(_join_links "${ARCHIVE_LINKS[@]}")|$(_join_links "${MEGA_LINKS[@]}")|$(_join_links "${ST0807_LINKS[@]}")|$(_join_links "${VIKINGFILE_LINKS[@]}")"
+    [[ "$sig" == "$_INDEX_PROVISIONAL_SIG" ]] && return 0
+    if ( INDEX_STATUS=provisional; export INDEX_STATUS
+         source "$SCRIPT_DIR/update-stats.sh"
+         update_recordings_json ) >/dev/null 2>&1; then
+        _INDEX_PROVISIONAL_SIG="$sig"
+        log_ok "Provisional index entry persisted (first verified permanent copy)"
+    else
+        log_warn "Provisional index write failed; final index update will retry"
+    fi
+}
+
 _checkpoint_upload_links() {
     local expected="${1:-0}"
     set_env "GOFILE_LINKS"         "$(_join_links "${GOFILE_LINKS[@]}")"
@@ -1360,6 +1383,7 @@ _checkpoint_upload_links() {
     set_env "UPLOAD_SUCCESS_COUNT" "$UPLOAD_SUCCESS_COUNT"
     set_env "UPLOAD_EXPECTED_COUNT" "$expected"
     set_env "UPLOAD_TOTAL_SERVICES" "$UPLOAD_TOTAL_SERVICES"
+    _persist_provisional_index
 }
 
 upload_to_clouds() {

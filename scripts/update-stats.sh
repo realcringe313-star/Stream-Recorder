@@ -204,6 +204,20 @@ update_recordings_json() {
         vikingfile_link=$(echo "${VIKINGFILE_LINKS}" | tr ';' '\n' | head -1 | cut -d'|' -f2)
     fi
 
+    # All parts per host (H10): *_link stays the first part for existing
+    # readers; *_links carries every part so split recordings are not
+    # truncated to part 1 in the index repair/health key off.
+    links_json() { jq -Rn --arg s "${1:-}" '$s | split(";") | map(select(length>0) | split("|") | {part: .[0], url: (.[1] // "")} | select(.url != ""))' 2>/dev/null || echo '[]'; }
+    local gofile_links_json pixeldrain_links_json archive_links_json mega_links_json st0807_links_json vikingfile_links_json
+    gofile_links_json=$(links_json "${GOFILE_LINKS:-}")
+    pixeldrain_links_json=$(links_json "${PIXELDRAIN_LINKS:-}")
+    archive_links_json=$(links_json "${ARCHIVE_LINKS:-}")
+    mega_links_json=$(links_json "${MEGA_LINKS:-}")
+    st0807_links_json=$(links_json "${ST0807_LINKS:-}")
+    vikingfile_links_json=$(links_json "${VIKINGFILE_LINKS:-}")
+    local index_status="complete"
+    case "${INDEX_STATUS:-}" in provisional|complete) index_status="$INDEX_STATUS" ;; esac
+
     local archive_direct="" archive_node="" archive_chat_url=""
     if [[ -n "$archive_link" && "$archive_link" =~ archive\.org/details/([^/?#]+) ]]; then
         local arch_id="${BASH_REMATCH[1]}"
@@ -274,6 +288,13 @@ update_recordings_json() {
         --arg recording_backup_mega_link "${RECORDING_BACKUP_MEGA_LINK:-}" \
         --arg recording_backup_fallback_links "${RECORDING_BACKUP_FALLBACK_LINKS:-}" \
         --arg recorded_at "$(now_utc_iso)" \
+        --arg index_status "$index_status" \
+        --argjson gofile_links "$gofile_links_json" \
+        --argjson pixeldrain_links "$pixeldrain_links_json" \
+        --argjson archive_links "$archive_links_json" \
+        --argjson mega_links "$mega_links_json" \
+        --argjson st0807_links "$st0807_links_json" \
+        --argjson vikingfile_links "$vikingfile_links_json" \
         '{
             video_id: $video_id,
             title: $title,
@@ -302,7 +323,14 @@ update_recordings_json() {
             vod_completeness: (if $vod_completeness != "" then $vod_completeness else null end),
             recording_backup_mega_link: (if $recording_backup_mega_link != "" then $recording_backup_mega_link else null end),
             recording_backup_fallback_links: (if $recording_backup_fallback_links != "" then $recording_backup_fallback_links else null end),
-            recorded_at: $recorded_at
+            recorded_at: $recorded_at,
+            index_status: $index_status,
+            gofile_links: $gofile_links,
+            pixeldrain_links: $pixeldrain_links,
+            archive_links: $archive_links,
+            mega_links: $mega_links,
+            st0807_links: $st0807_links,
+            vikingfile_links: $vikingfile_links
         }')
 
     # Re-read and re-merge after a CAS conflict. Retrying the old merged
@@ -335,8 +363,12 @@ update_recordings_json() {
         # An index refresh is not a replacement record: preserve enrichment
         # and mirror fields absent from this capture, and never duplicate an id.
         merged=$(printf '%s' "$existing" | jq --argjson e "$entry" '
-            ($e | with_entries(select(.value != "" and .value != null and .value != 0))) as $patch
-            | map(if .video_id == $e.video_id then . * $patch else . end)
+            ($e | with_entries(select(.value != "" and .value != null and .value != 0 and .value != []))) as $patch
+            | map(if .video_id == $e.video_id then
+                    . * $patch
+                    | if .index_status == "complete" and $patch.index_status == "provisional"
+                      then .index_status = "complete" else . end
+                  else . end)
             | if any(.[]; .video_id == $e.video_id) then . else [$e] + . end
             | map(
                 (if .main_source then . else . + {main_source: "recording"} end)

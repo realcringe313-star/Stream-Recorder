@@ -20,7 +20,7 @@ grep -q 'vod_completeness: (if $vod_completeness' "$ROOT/scripts/update-stats.sh
 grep -q 'case "${MAIN_SOURCE:-}" in vod|recording)' "$ROOT/scripts/update-stats.sh" \
   && ok "only a valid explicit MAIN_SOURCE is written (re-run preserves verdict)" \
   || bad "MAIN_SOURCE validation missing"
-grep -q 'vod_completeness: $vodcomp' "$ROOT/scripts/update-links.sh" \
+grep -q 'vod_completeness: (if $vodcomp' "$ROOT/scripts/update-links.sh" \
   && ok "update-links.sh schema consistent (main_source + vod_completeness)" \
   || bad "update-links.sh vod_completeness missing"
 

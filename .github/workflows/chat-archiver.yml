@@ -187,14 +187,23 @@ jobs:
         run: |
           git config user.name  "chat-archiver[bot]"
           git config user.email "actions@users.noreply.github.com"
-          git add data/chat/ data/recordings.json 2>/dev/null || true
+          # chmod +x above dirties archive-chat.sh (mode change); safe-push
+          # refuses any uncommitted tracked change, which dropped the
+          # 2027-01-01 chat_url backfill commit. Restore before pushing.
+          git checkout -- scripts/archive-chat.sh
+          # H10: commit chat files separately from recordings.json so an
+          # index rebase conflict can never abandon the chat files with it.
+          git add data/chat/ 2>/dev/null || true
           if git diff --cached --quiet; then
-            echo "no new chats to commit"
+            echo "no new chat files to commit"
           else
-            git commit -m "Archive live chats and publish Catbox links"
-            # chmod +x above dirties archive-chat.sh (mode change); safe-push
-            # refuses any uncommitted tracked change, which dropped the
-            # 2027-01-01 chat_url backfill commit. Restore before pushing.
-            git checkout -- scripts/archive-chat.sh
+            git commit -m "Archive live chats"
+            bash scripts/safe-push.sh
+          fi
+          git add data/recordings.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "no chat_url index changes to commit"
+          else
+            git commit -m "Publish chat links in recordings index"
             bash scripts/safe-push.sh
           fi

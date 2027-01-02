@@ -1,25 +1,17 @@
 # ╔══════════════════════════════════════════════════════════════════════════════╗
-# ║   GO-LIVE SNIPER, independent, redundant capture path                        ║
+# ║   GO-LIVE SNIPER — MANUAL-ONLY capture path (H2, corrected 2027-01-02)       ║
 # ║                                                                              ║
-# ║  Purpose: GUARANTEE a stream is captured the moment it goes live, because    ║
-# ║  the uploader privates the VOD afterward (no second chance).                 ║
+# ║  This workflow is NOT an automatic backup and must not be counted as one:    ║
+# ║  its schedule was disabled at the owner's request and nothing dispatches     ║
+# ║  it. The only trigger is a manual workflow_dispatch. The real redundancy     ║
+# ║  is the main Stream Recorder plus the external night checks and the VM       ║
+# ║  safety copy. Re-enabling a schedule/repository_dispatch needs the owner's   ║
+# ║  explicit decision first.                                                    ║
 # ║                                                                              ║
-# ║  How it differs from the main Stream Recorder:                               ║
-# ║    • Separate concurrency group ("stream-sniper") → never blocked by, and    ║
-# ║      never cancels, the main recorder.                                       ║
-# ║    • cancel-in-progress: FALSE → an active capture is never killed.          ║
-# ║    • Fast single-pass go-live check (no premiere/upcoming, no long waits).   ║
-# ║    • Coordinates with the main recorder via recording-lock.sh so the two     ║
-# ║      don't both record the same stream (rare duplicate at worst).            ║
-# ║                                                                              ║
-# ║  Triggers:                                                                   ║
-# ║    • repository_dispatch "ping-sniper"  ← external pinger (PRIMARY coverage) ║
-# ║    • schedule "*/5 * * * *"            ← best-effort (GitHub minimum cadence) ║
-# ║    • workflow_dispatch                                                       ║
-# ║                                                                              ║
-# ║  Set up the external pinger to fire BOTH:                                    ║
-# ║    ping-recorder  → Stream Recorder   (the main loop)                        ║
-# ║    ping-sniper    → Go-Live Sniper    (this redundant watcher)               ║
+# ║  When run manually it still: uses its own concurrency group (never cancels   ║
+# ║  the main recorder), coordinates via recording-lock.sh so the two do not     ║
+# ║  both record the same stream, preserves a partial artifact + red gate on     ║
+# ║  failure, and notifies complete only after upload + index persistence.       ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
 name: "Go-live sniper"
@@ -221,13 +213,8 @@ jobs:
         continue-on-error: true
         run: bash scripts/upload-clouds.sh
 
-      - name: "✅ Notify on recording complete"
-        if: steps.lock.outputs.proceed == 'true' && steps.record.outputs.recording_success == 'true' && steps.process.outcome == 'success'
-        run: |
-          source scripts/utils.sh; source scripts/discord-notify.sh
-          notify_recording_complete || true
-
       - name: "Update statistics"
+        id: index
         if: steps.lock.outputs.proceed == 'true' && steps.record.outputs.recording_success == 'true' && steps.process.outcome == 'success'
         continue-on-error: true
         run: bash scripts/update-stats.sh
@@ -236,6 +223,12 @@ jobs:
         if: steps.lock.outputs.proceed == 'true' && steps.record.outputs.recording_success == 'true' && steps.process.outcome == 'success'
         continue-on-error: true
         run: bash scripts/update-links.sh
+
+      - name: "✅ Notify on recording complete"
+        if: steps.lock.outputs.proceed == 'true' && steps.record.outputs.recording_success == 'true' && steps.process.outcome == 'success' && (steps.upload.outcome == 'success' || env.UPLOAD_DEGRADED == 'true') && steps.index.outcome == 'success'
+        run: |
+          source scripts/utils.sh; source scripts/discord-notify.sh
+          notify_recording_complete || true
 
       - name: "❌ Notify on recording failure"
         if: steps.lock.outputs.proceed == 'true' && (steps.record.outputs.recording_success != 'true' || steps.upload.outcome != 'success')

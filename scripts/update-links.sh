@@ -244,111 +244,121 @@ update_recordings_json() {
         fi
     fi
 
-    # ── Read current recordings.json (array) ──────────────────────────────────
-    # NEVER rebuild the index blind: a failed read written back as [new-entry]
-    # would wipe every existing recording (found in 2026-09-02 audit).
-    local current
-    current=$(github_api_read_content "data/recordings.json" 2>/dev/null) || {
-        log_warn "recordings.json unreadable — skipping gallery index update rather than risking a wipe"
-        return 1
-    }
-    # Refuse a blind merge: resetting corrupt reads to [] would wipe the
-    # canonical index (same class as the 2026-09-02 wipe bugs).
-    if ! echo "$current" | jq -e 'type=="array"' >/dev/null 2>&1; then
-        log_warn "recordings.json is not an array — skipping gallery index update rather than risking a wipe"
-        return 1
-    fi
-
-    # ── Quarantine gate: fragments & false captures never enter the gallery ──
-    if ! quarantine_check "$video_id" "$title" "$date_str" "${dur_sec:-0}" "$current"; then
-        log_warn "Gallery index protected — capture quarantined (${QUARANTINE_REASON:-unknown})"
-        return 0
-    fi
-
-    # ── Build/merge the entry with jq (newest first, keyed by YouTube id) ─────
-    # SCHEMA FIX: video_id MUST be the original YouTube id (canonical schema,
-    # owned by update-stats.sh). This writer previously stored the Archive
-    # identifier here, which is what normalize-recordings.py kept having to
-    # repair. Merge is preserve-first: existing enriched fields (thumbnail,
-    # github_release, telegram_link, storyboard, ...) survive; new non-empty
-    # values overwrite.
-    # Brand-new records need a thumbnail too: derive it from the Archive
-    # identifier (same rule as import-archive-backups.sh). The merge below
-    # strips empty values, so a literal "" here meant new entries kept none.
+    # All parts per host (H10), same shape as update-stats.sh.
+    links_json() { jq -Rn --arg s "${1:-}" '$s | split(";") | map(select(length>0) | split("|") | {part: .[0], url: (.[1] // "")} | select(.url != ""))' 2>/dev/null || echo '[]'; }
+    local gofile_links_json pixeldrain_links_json archive_links_json mega_links_json st0807_links_json vikingfile_links_json
+    gofile_links_json=$(links_json "${GOFILE_LINKS:-}")
+    pixeldrain_links_json=$(links_json "${PIXELDRAIN_LINKS:-}")
+    archive_links_json=$(links_json "${ARCHIVE_LINKS:-}")
+    mega_links_json=$(links_json "${MEGA_LINKS:-}")
+    st0807_links_json=$(links_json "${ST0807_LINKS:-}")
+    vikingfile_links_json=$(links_json "${VIKINGFILE_LINKS:-}")
     local archive_ident="" thumb_url=""
     if [[ "$archive_link" =~ archive\.org/details/([^/?#]+) ]]; then
         archive_ident="${BASH_REMATCH[1]}"
         thumb_url="https://archive.org/services/img/${archive_ident}"
     fi
 
-    local updated
-    updated=$(echo "$current" | jq \
-        --arg vid "$video_id" \
-        --arg vurl "$video_url" \
-        --arg title "$title" \
-        --arg date "$date_str" \
-        --arg month "$month_str" \
-        --arg durf "$dur_fmt" \
-        --argjson durs "${dur_sec:-0}" \
-        --arg sizeh "$size_human" \
-        --argjson sizeb "${size_bytes:-0}" \
-        --arg res "$resolution" \
-        --arg arch "$archive_link" \
-        --arg archdir "$archive_direct" \
-        --arg archnode "$archive_node" \
-        --arg pd "$pixeldrain_link" \
-        --arg gof "$gofile_link" \
-        --arg mega "$mega_link" \
-        --arg st0807 "$st0807_link" \
-        --arg viking "$vikingfile_link" \
-        --arg mainsrc "${MAIN_SOURCE:-recording}" \
-        --arg vodcomp "${VOD_COMPLETENESS:-unknown}" \
-        --arg recmega "${RECORDING_BACKUP_MEGA_LINK:-}" \
-        --arg recfb "${RECORDING_BACKUP_FALLBACK_LINKS:-}" \
-        --arg chat "${RECORD_CHAT_URL:-}" \
-        --arg catboxchat "${RECORD_CHAT_CATBOX:-}" \
-        --arg thumb "$thumb_url" \
-        --arg rec "$recorded_at" '
-        ([ .[] | select(.video_id == $vid) ][0] // {}) as $old
-        | ({
-            video_id: $vid,
-            title: $title,
-            channel: "The Muslim Lantern",
-            video_url: $vurl,
-            thumbnail: $thumb,
-            duration_sec: $durs,
-            duration_fmt: $durf,
-            size_bytes: $sizeb,
-            size_human: $sizeh,
-            size_gb: (($sizeb // 0) / 1073741824 * 10000 | round / 10000),
-            resolution: $res,
-            date: $date,
-            month: $month,
-            archive_link: $arch,
-            archive_direct: $archdir,
-            archive_node: $archnode,
-            pixeldrain_link: $pd,
-            gofile_link: $gof,
-            mega_link: $mega,
-            st0807_link: $st0807,
-            vikingfile_link: $viking,
-            main_source: $mainsrc,
-            vod_completeness: $vodcomp,
-            recording_backup_mega_link: $recmega,
-            recording_backup_fallback_links: $recfb,
-            chat_url: $chat,
-            catbox_chat: $catboxchat,
-            recorded_at: $rec
-          } | with_entries(select(.value != "" and .value != null and .value != 0))) as $new
-        | [ ($old * $new) ] + [ .[] | select(.video_id != $vid) ]
-        | sort_by(.date) | reverse
-    ') || { log_warn "jq failed to build recordings.json"; return 0; }
-
-    if github_api_write "data/recordings.json" "$updated" "Gallery: add ${title}, ${date_str}"; then
-        log_ok "recordings.json updated, gallery will show the new recording"
-    else
-        log_warn "Failed to update recordings.json, will retry next run"
-    fi
+    # CAS read-merge-write (H10): on a conflict another writer landed first;
+    # re-read and rebuild instead of abandoning this recording's links.
+    # chat_url is deliberately NOT written here: chat-archiver/update-stats
+    # own it (verified, H9), this writer must not race them with a stale copy.
+    local attempt max_attempts="${GH_WRITE_MAX_ATTEMPTS:-5}" current updated rc
+    for (( attempt=1; attempt<=max_attempts; attempt++ )); do
+        current=$(github_api_read_content "data/recordings.json" 2>/dev/null) || {
+            log_warn "recordings.json unreadable — skipping gallery index update rather than risking a wipe"
+            return 1
+        }
+        if ! echo "$current" | jq -e 'type=="array"' >/dev/null 2>&1; then
+            log_warn "recordings.json is not an array — skipping gallery index update rather than risking a wipe"
+            return 1
+        fi
+        if ! quarantine_check "$video_id" "$title" "$date_str" "${dur_sec:-0}" "$current"; then
+            log_warn "Gallery index protected — capture quarantined (${QUARANTINE_REASON:-unknown})"
+            return 0
+        fi
+        updated=$(echo "$current" | jq \
+            --arg vid "$video_id" \
+            --arg vurl "$video_url" \
+            --arg title "$title" \
+            --arg date "$date_str" \
+            --arg month "$month_str" \
+            --arg durf "$dur_fmt" \
+            --argjson durs "${dur_sec:-0}" \
+            --arg sizeh "$size_human" \
+            --argjson sizeb "${size_bytes:-0}" \
+            --arg res "$resolution" \
+            --arg arch "$archive_link" \
+            --arg archdir "$archive_direct" \
+            --arg archnode "$archive_node" \
+            --arg pd "$pixeldrain_link" \
+            --arg gof "$gofile_link" \
+            --arg mega "$mega_link" \
+            --arg st0807 "$st0807_link" \
+            --arg viking "$vikingfile_link" \
+            --arg mainsrc "${MAIN_SOURCE:-}" \
+            --arg vodcomp "${VOD_COMPLETENESS:-}" \
+            --arg recmega "${RECORDING_BACKUP_MEGA_LINK:-}" \
+            --arg recfb "${RECORDING_BACKUP_FALLBACK_LINKS:-}" \
+            --arg thumb "$thumb_url" \
+            --arg rec "$recorded_at" \
+            --argjson gofile_links "$gofile_links_json" \
+            --argjson pixeldrain_links "$pixeldrain_links_json" \
+            --argjson archive_links "$archive_links_json" \
+            --argjson mega_links "$mega_links_json" \
+            --argjson st0807_links "$st0807_links_json" \
+            --argjson vikingfile_links "$vikingfile_links_json" '
+            ([ .[] | select(.video_id == $vid) ][0] // {}) as $old
+            | ({
+                video_id: $vid,
+                title: $title,
+                channel: "The Muslim Lantern",
+                video_url: $vurl,
+                thumbnail: $thumb,
+                duration_sec: $durs,
+                duration_fmt: $durf,
+                size_bytes: $sizeb,
+                size_human: $sizeh,
+                size_gb: (($sizeb // 0) / 1073741824 * 10000 | round / 10000),
+                resolution: $res,
+                date: $date,
+                month: $month,
+                archive_link: $arch,
+                archive_direct: $archdir,
+                archive_node: $archnode,
+                pixeldrain_link: $pd,
+                gofile_link: $gof,
+                mega_link: $mega,
+                st0807_link: $st0807,
+                vikingfile_link: $viking,
+                gofile_links: $gofile_links,
+                pixeldrain_links: $pixeldrain_links,
+                archive_links: $archive_links,
+                mega_links: $mega_links,
+                st0807_links: $st0807_links,
+                vikingfile_links: $vikingfile_links,
+                main_source: (if $mainsrc == "vod" or $mainsrc == "recording" then $mainsrc else null end),
+                vod_completeness: (if $vodcomp == "ok" or $vodcomp == "partial" or $vodcomp == "invalid" then $vodcomp else null end),
+                recording_backup_mega_link: $recmega,
+                recording_backup_fallback_links: $recfb,
+                recorded_at: $rec
+              } | with_entries(select(.value != "" and .value != null and .value != 0 and .value != []))) as $new
+            | [ ($old * $new) ] + [ .[] | select(.video_id != $vid) ]
+            | sort_by(.date) | reverse
+        ') || { log_warn "jq failed to build recordings.json"; return 0; }
+        rc=0
+        github_api_write "data/recordings.json" "$updated" "Gallery: add ${title}, ${date_str}" || rc=$?
+        if (( rc == 0 )); then
+            log_ok "recordings.json updated, gallery will show the new recording"
+            return 0
+        elif (( rc == 2 )) && (( attempt < max_attempts )); then
+            log_warn "Gallery index changed concurrently; rebuilding update (attempt $attempt/$max_attempts)"
+            sleep "$attempt"
+        else
+            log_warn "Failed to update recordings.json, will retry next run"
+            return 0
+        fi
+    done
     return 0
 }
 
